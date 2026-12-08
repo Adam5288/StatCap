@@ -16,7 +16,8 @@
      Read again on 11 Nov 2026 (all 40 pages, dated 13-17 Oct 2026, after patch 12.1.5):
      34 unchanged; Unholy, Devourer, Preservation, Subtlety, Enhancement and Affliction
      follow the pages' new order, and all 40 arrays were read back against them.
-     Read again on 9 Dec 2026 after patch 12.1.7 (all 40 pages, still dated 13-17 Oct):
+     Read again on 9 Dec 2026 after patch 12.1.7 (all 40 pages; 39 still dated 13-17 Oct,
+     Vengeance updated 24 Nov with the same order):
      no order changed; the notes now carry every variant the pages show (hero talent,
      raid/Mythic+, defensive/damage). All 40 arrays read back against the pages: 0 differences.
      Where the guide marks stats as equal (written "=" or "Haste/Crit") the note says
