@@ -9,8 +9,11 @@
      what the spec attacks with (which caps apply) and the guide's point in a sentence.
 
      Where Wowhead has one page for a whole class (hunter, rogue, warlock, holy and
-     discipline priest), every tree of it reads that page. Where it has none (Arms
-     warrior, Protection paladin) the entry says so; Protection paladin gets no list.
+     discipline priest), every tree of it reads that page. Four trees Wowhead gives no
+     order of their own take another Classic guide's (read 2026-12-09), named in their
+     source line: Arms and Protection paladin (no Wowhead page), Arcane (Wowhead's mage
+     page orders Frost and Fire only) and Restoration druid (Wowhead names no order after
+     healing power).
 ]]--
 
 local ADDON, ns = ...
@@ -26,6 +29,8 @@ E.classOrder = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "M
 -- (2 holy, 3 fire, 4 nature, 5 frost, 6 shadow, 7 arcane - the game's own numbering).
 -- dw: the spec dual wields in raids, so hit past the cap still helps white swings.
 local WH = "Stat priority: Wowhead's WoW Classic "
+local IV = "Stat priority: Icy Veins' WoW Classic "
+local WT = "Stat priority: Warcraft Tavern's WoW Classic "
 
 E.classes = {
   WARRIOR = {
@@ -34,9 +39,9 @@ E.classes = {
     specs = {
       Arms = {
         role = "DAMAGER", primary = "Strength", attack = "melee",
-        stats = { "Hit", "Strength", "Attack Power", "Agility", "Crit" },
-        notes = "Hit to 9% (6% with 305 weapon skill), then strength and attack power, then agility and crit. Wowhead's Classic guide covers Fury only; Arms uses the same order.",
-        source = WH .. "Fury Warrior guide, 2025/03/20.",
+        stats = { "Weapon Skill", "Hit", "Crit", "Strength", "Attack Power", "Agility" },
+        notes = "Extra weapon skill pays most up to 308. Then hit to 9% (6% with 305 weapon skill), then crit - Impale makes your special attacks crit harder - then strength and attack power, then agility.",
+        source = IV .. "DPS Warrior stat page (both trees), 2024/11/17.",
       },
       Fury = {
         role = "DAMAGER", primary = "Strength", attack = "melee", dw = true,
@@ -64,8 +69,9 @@ E.classes = {
       },
       Protection = {
         role = "TANK", primary = "Strength", attack = "melee",
-        stats = {},
-        notes = "No Classic guide publishes a stat order for Protection paladins, so StatCap shows your caps and leaves the list empty rather than guess.",
+        stats = { "Stamina", "Defense", "Strength", "Agility", "Armor", "Intellect" },
+        notes = "Survival first: stamina, then defense, strength, agility and armor. When you need more threat the guide ranks hit first, then spell damage, strength and intellect.",
+        source = IV .. "Protection Paladin stat page, 2024/11/18.",
       },
       Retribution = {
         role = "DAMAGER", primary = "Strength", attack = "melee",
@@ -127,9 +133,9 @@ E.classes = {
     specs = {
       Arcane = {
         role = "DAMAGER", primary = "Intellect", attack = "spell", school = 7,
-        stats = { "Spell Hit", "Spell Damage", "Spell Crit", "Intellect", "Spell Penetration", "Spirit" },
-        notes = "Wowhead's Classic mage guide gives orders for Frost and Fire only; Arcane follows the Frost one here. 16% spell hit first.",
-        source = WH .. "Mage guide (Frost order), 2025/03/20.",
+        stats = { "Spell Hit", "Spell Crit", "Spell Damage", "Intellect", "Spirit", "MP5" },
+        notes = "16% spell hit first - Elemental Precision gives 6% - then crit, then spell damage, then intellect. Spirit and MP5 trail; spirit is the weakest stat in a raid.",
+        source = WT .. "Arcane Mage stat guide (undated), read 2026/12/09.",
       },
       Fire = {
         role = "DAMAGER", primary = "Intellect", attack = "spell", school = 3,
@@ -174,9 +180,9 @@ E.classes = {
       },
       Restoration = {
         role = "HEALER", primary = "Intellect", school = 4,
-        stats = { "Healing Power" },
-        notes = "Healing power is always the best stat. The guide gives no fixed order after it: crit suits Regrowth and Nature's Grace builds, intellect the Nature's Swiftness ones, and spirit or MP5 only help if you run out of mana.",
-        source = WH .. "Druid Healing guide, 2025/03/20.",
+        stats = { "Healing Power", "MP5", "Intellect", "Spirit", "Spell Crit", "Stamina" },
+        notes = "Healing power first, then MP5, intellect and spirit. Crit is worth more if you play Nature's Grace.",
+        source = IV .. "Restoration Druid stat page, 2024/11/17.",
       },
     },
   },

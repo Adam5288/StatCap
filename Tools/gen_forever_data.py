@@ -11,10 +11,11 @@ Veins' calculator files (3 Nov) for eight classes; for Shaman Icy Veins' file pr
 calculator, one file per class) stays next to it. StatCap reads the points spent per tree off
 the game's own tree headings first; this list decides only on a client that offers none.
 
-The stat lists come from the guide harvest of 5 Nov 2026 (CoachProbe/forever_guides/2026-11-05,
-one JSON per class + SUMMARY.md). A tree gets a list here only when two or more independent
-level-60 lists agree on its order; every other tree keeps Era's list as a stand-in, which the
-addon labels as such. Importing this file writes nothing: the tests read SPECS from it."""
+The stat lists come from the guide harvests of 5 Nov 2026 (CoachProbe/forever_guides/2026-11-05,
+one JSON per class + SUMMARY.md) and 9 Dec 2026 (forever_guides/2026-12-09/SUMMARY.md: the 16 trees
+that had none, read again, with a fifth site added). A tree gets a list here only when two or more
+independent level-60 lists agree on its order; every other tree keeps Era's list as a stand-in,
+which the addon labels as such. Importing this file writes nothing: the tests read SPECS from it."""
 import io
 import json
 import os
@@ -63,14 +64,18 @@ TREES = {
 # No cap number goes in here (the bars read the caps from the game's own text), no talent
 # name and no site name: the notes are read by players.
 #
-# How each order was put together (per-source orders: forever_guides/2026-11-05/<class>.json):
+# How each order was put together (per-source orders: forever_guides/2026-11-05/<class>.json, and
+# for the lists marked "read": "9 Dec 2026" forever_guides/2026-12-09/SUMMARY.md):
 # only level-60 ranked lists count; a stat is a row when at least two of them rank it; the
 # order is the one most of them agree on, and where they split the note says so. Weapon
 # damage is no row (the engine counts it for melee and hunters by itself). A stat one list
 # alone ranks is left out, and so are Spirit and Stamina trailing at the very end of a damage
 # list. Two builds step outside these rules, and say so at their entry: Arms (its last row)
 # and Protection Paladin (its three sources rank different things, so the order below the top
-# three is a reading of them, not a count).
+# three is a reading of them, not a count). From 9 Dec: an adjacent swap with a majority behind it,
+# or a split on a row no item is counted for, still makes a list; a counted row that moves two
+# places or more without a majority keeps the tree on the stand-in (Protection
+# Warrior, Retribution, Holy Priest, Affliction, both Feral trees).
 # ---------------------------------------------------------------------------------------
 SCORED = {
     "Strength", "Agility", "Stamina", "Intellect", "Spirit", "Attack Power", "Hit", "Crit",
@@ -82,6 +87,24 @@ SHOWN_ONLY = {"Expertise", "Haste", "Spell Haste", "Spell Piercing"}
 SOURCE = "Stat priority: Forever's launch guides, read 5 Nov 2026."
 # Every launch guide says this about its own level-60 list.
 UNTESTED = " The guides themselves call this order untested at level 60."
+# A list built from a later harvest names that day and carries "read": the date in its entry.
+SOURCE_READ = "Stat priority: Forever's guides, read %s."
+# By the 9 Dec 2026 harvest the guides had dropped "untested" for sims and level-60 play,
+# but still mark their orders as early and promise to revise them with raid gear.
+REVISED = " The guides still revise this order as raid gear comes in."
+# A tree with no list of its own shows Era's order; its source line names no Classic site
+# and must not contain "Forever" (StatCap.lua tells an own list by that word in its source).
+STANDIN_SOURCE = "Stat priority: the WoW Classic order."
+
+
+def source_for(e):
+    """The source line an own list ships with."""
+    return SOURCE_READ % e["read"] if "read" in e else SOURCE
+
+
+def note_for(e):
+    """The note an own list ships with: its order, then what the guides say about it."""
+    return e["notes"] + (REVISED if "read" in e else UNTESTED)
 HIT = "Hit first, up to the cap on the hit bar"
 SPELL_HIT = "Spell hit first, up to the cap on the hit bar"
 
@@ -89,6 +112,10 @@ _HUNTER_RANGED = {
     "stats": ["Hit", "Crit", "Agility", "Intellect", "Attack Power"],
     "notes": HIT + ", then crit, then agility: two of the three guides place crit above agility, the third gives "
              "crit no place. Intellect ranks above attack power.",
+}
+_ROGUE = {
+    "stats": ["Hit", "Expertise", "Agility", "Crit"], "read": "9 Dec 2026",
+    "notes": HIT + ", then expertise - the guides differ on which of the two leads - then agility, then crit.",
 }
 _MAGE_HASTE = {
     "stats": ["Spell Hit", "Spell Damage", "Spell Crit", "Spell Haste", "Intellect", "Spirit"],
@@ -109,8 +136,21 @@ SPECS = {
                      "Agility and haste follow, and the guides differ on which of those two leads as well. Attack "
                      "power closes the list; one guide ranks it.",
         },
+        # Four lists. Hit > Crit > Strength in three; Expertise second in two, low or absent in two (a
+        # row no item is counted for); Haste between Crit and Strength in both that rank it.
+        "Fury": {
+            "stats": ["Hit", "Expertise", "Crit", "Haste", "Strength", "Agility"], "read": "9 Dec 2026",
+            "notes": HIT + ", then expertise, then crit, then haste, then strength, then agility. Two of the guides "
+                     "rank expertise low or not at all, two give haste no place, and one rates agility above strength.",
+        },
     },
     "PALADIN": {
+        # Three lists: Healing Power > Intellect > Crit in all; Spirit and MP5 one each way, one tie.
+        "Holy": {
+            "stats": ["Healing Power", "Intellect", "Spell Crit", "Spirit", "MP5"], "read": "9 Dec 2026",
+            "notes": "Healing power first, then intellect, then crit, then spirit and MP5; the guides differ on which of "
+                     "those last two leads.",
+        },
         # Stamina, Defense and Spell Damage head all three sources (one ranks Hit between them);
         # the rest follows the balanced profile of one, with Intellect and Strength as a second ranks them.
         "Protection": {
@@ -133,7 +173,25 @@ SPECS = {
                      "neither is ranked here.",
         },
     },
+    "ROGUE": {
+        # Two level-60 lists (a third site's table names the same stats without ranking them): Hit and
+        # Expertise swap at the top, then Agility > Crit in both.
+        "Assassination": _ROGUE,
+        "Combat": _ROGUE,
+        # Both lists go on in the same order through Haste and Strength; Attack Power is placed 1-1.
+        "Subtlety": {
+            "stats": ["Hit", "Expertise", "Agility", "Crit", "Haste", "Strength"], "read": "9 Dec 2026",
+            "notes": HIT + ", then expertise - the guides differ on which of the two leads - then agility, crit, haste "
+                     "and strength. The guides place attack power differently, so it is not ranked here.",
+        },
+    },
     "PRIEST": {
+        # Four lists: Intellect > Spirit > Crit in three; MP5 against Intellect is an adjacent swap, 2-1.
+        "Discipline": {
+            "stats": ["Healing Power", "MP5", "Intellect", "Spirit", "Spell Crit"], "read": "9 Dec 2026",
+            "notes": "Healing power first, then MP5 and intellect - the guides differ on which of the two leads, and one "
+                     "gives MP5 no place - then spirit, then crit.",
+        },
         # Hit > Spell Damage > Crit in two of three (the third swaps the last two); Intellect > Spirit.
         "Shadow": {
             "stats": ["Spell Hit", "Spell Damage", "Spell Crit", "Intellect", "Spirit"],
@@ -141,7 +199,19 @@ SPECS = {
         },
     },
     "SHAMAN": {
-        # Enhancement has NO list on purpose, see HELD_BACK.
+        # Three lists share Spell Damage > Crit > Intellect > MP5, hit first in two; a fourth leads with haste.
+        "Elemental": {
+            "stats": ["Spell Hit", "Spell Damage", "Spell Crit", "Intellect", "MP5", "Spirit"], "read": "9 Dec 2026",
+            "notes": SPELL_HIT + ", then spell damage - one guide swaps those two - then crit, intellect, MP5 and "
+                     "spirit. The guides place haste anywhere from first to nowhere, so it is not ranked here.",
+        },
+        # Held back until the guides had followed the 10 Nov hotfixes; both independent lists revised
+        # after them (6 and 7 Dec) match on the first five rows. A third, older, has Strength > Intellect.
+        "Enhancement": {
+            "stats": ["Hit", "Expertise", "Crit", "Intellect", "Strength", "Agility"], "read": "9 Dec 2026",
+            "notes": HIT + ", then expertise, then crit, then intellect and strength, which the guides call close to "
+                     "equal and order both ways, then agility. One guide puts strength and intellect ahead of crit.",
+        },
         # Two lists, the same order; one of them adds Haste after Crit.
         "Restoration": {
             "stats": ["Healing Power", "Spell Crit", "Intellect", "Spirit", "MP5"],
@@ -172,15 +242,29 @@ SPECS = {
                      "spirit. One guide puts hit first and haste ahead of crit.",
         },
     },
+    "DRUID": {
+        # Three lists: Crit above Spell Damage 3-1; Spell Piercing first and Haste above Spell Damage in the
+        # two that rank them.
+        "Balance": {
+            "stats": ["Spell Piercing", "Spell Hit", "Spell Crit", "Spell Haste", "Spell Damage", "Intellect", "Spirit"],
+            "read": "9 Dec 2026",
+            "notes": "Spell piercing leads the guides that rank it, then spell hit up to the cap on the hit bar, then "
+                     "crit, haste, spell damage, intellect and spirit. One guide places crit below spell damage, and "
+                     "two give spell piercing and haste no place.",
+        },
+        # Two lists identical; a third fits; the fourth, untouched since before launch, has crit second.
+        "Restoration": {
+            "stats": ["Healing Power", "Intellect", "Spirit", "MP5", "Spell Crit"], "read": "9 Dec 2026",
+            "notes": "Healing power first, then intellect, then spirit, then MP5, then crit. One guide rates crit right "
+                     "after healing power and spirit above intellect.",
+        },
+    },
 }
 
-# Agreed in the harvest, but not shipped: the reason, so nobody builds it from the same data.
-HELD_BACK = {
-    ("SHAMAN", "Enhancement"):
-        "The 5 Nov guides rank Intellect above Strength. On 6 Nov 2026 Blizzard announced hotfixes for 10 Nov "
-        "that make Strength Enhancement's strongest stat; the guides were last touched 3-4 Nov. Build it from "
-        "the first harvest after the guides follow that change.",
-}
+# Agreed in a harvest, but not shipped: the reason, so nobody builds it from the same data.
+# (Enhancement was held here from 11 Nov to 9 Dec 2026, waiting for the guides to follow the
+# 10 Nov hotfixes; they did, see its entry.)
+HELD_BACK = {}
 
 
 def lua_str(s):
@@ -206,17 +290,18 @@ def spec_lines():
     for cls in SPECS:
         if cls not in CLASSES:
             raise SystemExit("SPECS: no class %r" % cls)
+    if "Forever" in STANDIN_SOURCE:
+        raise SystemExit("the stand-in source line would read as an own list")
     out = ["F.specs = {"]
     for cls in CLASSES:
-        if cls not in SPECS:
-            continue
+        own = SPECS.get(cls, {})
         out.append("  %s = {" % cls)
-        for name in sorted(SPECS[cls]):
+        for name in sorted(own):
             if (cls, name) in HELD_BACK:
                 raise SystemExit("%s %s is held back and has a list" % (cls, name))
             if name not in TREES[cls]:
                 raise SystemExit("%s: no tree %r" % (cls, name))
-            e = SPECS[cls][name]
+            e = own[name]
             stats = e["stats"]
             for st in stats:
                 if st not in SCORED and st not in SHOWN_ONLY:
@@ -225,9 +310,13 @@ def spec_lines():
                 raise SystemExit("%s %s: %d rows, or one twice" % (cls, name, len(stats)))
             out.append("    %s = {" % lua_key(name))
             out.append("      stats = { %s }," % ", ".join(lua_str(st) for st in stats))
-            out.append("      notes = %s," % lua_str(e["notes"] + UNTESTED))
-            out.append("      source = %s," % lua_str(SOURCE))
+            out.append("      notes = %s," % lua_str(note_for(e)))
+            out.append("      source = %s," % lua_str(source_for(e)))
             out.append("    },")
+        # every other tree: Era's list stands in, under a source line that names no Classic site
+        for name in TREES[cls]:
+            if name not in own:
+                out.append("    %s = { source = %s }," % (lua_key(name), lua_str(STANDIN_SOURCE)))
         out.append("  },")
     out.append("}")
     return out
@@ -288,9 +377,10 @@ F.talentTree = {''')
     out.append("}")
 
     out.append('''
--- Forever's own level-60 stat lists, for the trees whose launch guides agree on an order
--- (read 5 Nov 2026). Same shape as Era's spec entries; only the fields given here replace
--- Era's. A tree that is not in here keeps Era's list as a stand-in, and the panel says so.
+-- Forever's own level-60 stat lists, for the trees whose guides agree on an order (read
+-- 5 Nov 2026, and 9 Dec 2026 where the source line says so). Same shape as Era's spec
+-- entries; only the fields given here replace Era's. A tree with nothing but a source line
+-- keeps Era's list as a stand-in, and the panel says so.
 -- Expertise, Haste, Spell Haste and Spell Piercing are rows no item is counted for yet.''')
     out.extend(spec_lines())
     out.append("")
