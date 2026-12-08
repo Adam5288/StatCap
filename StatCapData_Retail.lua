@@ -16,6 +16,9 @@
      Read again on 11 Nov 2026 (all 40 pages, dated 13-17 Oct 2026, after patch 12.1.5):
      34 unchanged; Unholy, Devourer, Preservation, Subtlety, Enhancement and Affliction
      follow the pages' new order, and all 40 arrays were read back against them.
+     Read again on 9 Dec 2026 after patch 12.1.7 (all 40 pages, still dated 13-17 Oct):
+     no order changed; the notes now carry every variant the pages show (hero talent,
+     raid/Mythic+, defensive/damage). All 40 arrays read back against the pages: 0 differences.
      Where the guide marks stats as equal (written "=" or "Haste/Crit") the note says
      so; the array still has to pick an order, so tied stats are listed in the guide's
      own order and the note is what carries the tie.
@@ -104,7 +107,8 @@ RT.classes = {
         notes = "Item level first. Mastery leads; Haste and Crit are equal behind it, then Versatility. Season 2 guide order. " .. SIM },
       Protection = { role="TANK", primary="Strength",
         stats = { "Haste", "Mastery", "Crit", "Versatility" },
-        notes = "Item level first. Haste leads, then Mastery; Crit and Versatility behind. Season 2 guide order. " .. SIM },
+        notes = "Item level first. Haste leads, then Mastery; Crit and Versatility behind. For more damage the guide " ..
+          "puts Crit ahead of Mastery. Season 2 guide order. " .. SIM },
       Retribution = { role="DAMAGER", primary="Strength",
         stats = { "Mastery", "Haste", "Crit", "Versatility" },
         notes = "Item level first. Mastery leads, then Haste; Crit and Versatility behind. Season 2 guide order. " .. SIM },
@@ -115,13 +119,15 @@ RT.classes = {
     specs = {
       ["Beast Mastery"] = { role="DAMAGER", primary="Agility",
         stats = { "Mastery", "Crit", "Haste", "Versatility" },
-        notes = "Item level first. Mastery leads, then Crit; Haste and Versatility behind. Season 2 guide order. " .. SIM },
+        notes = "Item level first. Mastery leads, then Crit; Haste and Versatility behind (Pack Leader, every situation). " ..
+          "Dark Ranger in single target puts Crit ahead of Mastery. Season 2 guide order. " .. SIM },
       Marksmanship = { role="DAMAGER", primary="Agility",
         stats = { "Crit", "Mastery", "Versatility", "Haste" },
         notes = "Item level first. Crit leads, then Mastery, Versatility, Haste. Season 2 guide order. " .. SIM },
       Survival = { role="DAMAGER", primary="Agility",
         stats = { "Mastery", "Crit", "Haste", "Versatility" },
-        notes = "Item level first. Mastery leads, then Crit; Haste and Versatility behind. Season 2 guide order. " .. SIM },
+        notes = "Item level first. Pack Leader: Mastery leads, then Crit and Haste equal, Versatility last. " ..
+          "Sentinel: Mastery, then Crit ahead of Haste. Season 2 guide order. " .. SIM },
     },
   },
   ROGUE = {
@@ -148,7 +154,9 @@ RT.classes = {
         notes = "Item level first. Haste leads, then Mastery; Crit and Versatility behind. Season 2 guide order. " .. SIM },
       Holy = { role="HEALER", primary="Intellect",
         stats = { "Crit", "Versatility", "Mastery", "Haste" },
-        notes = "Item level first. Crit leads; Versatility and Mastery are equal behind it, Haste last. Season 2 guide order. " .. SIM },
+        notes = "Item level first. Raid (Archon): Crit leads; Versatility and Mastery are equal behind it, Haste last. " ..
+          "Oracle first wants Haste to about 20% (30% in Mythic+). Mythic+ (Archon): Versatility, Crit, Haste, Mastery. " ..
+          "Season 2 guide order. " .. SIM },
       Shadow = { role="DAMAGER", primary="Intellect",
         stats = { "Haste", "Mastery", "Crit", "Versatility" },
         notes = "Item level first. Haste leads, then Mastery; Crit and Versatility behind. Season 2 guide order. " .. SIM },
@@ -189,7 +197,8 @@ RT.classes = {
     specs = {
       Arcane = { role="DAMAGER", primary="Intellect",
         stats = { "Haste", "Mastery", "Crit", "Versatility" },
-        notes = "Item level first. Haste leads, then Mastery; Crit and Versatility behind. Season 2 guide order. " .. SIM },
+        notes = "Item level first. Spellslinger: Haste leads, then Mastery; Crit and Versatility behind. " ..
+          "Sunfury: Haste, then Versatility, Crit, Mastery. Season 2 guide order. " .. SIM },
       Fire = { role="DAMAGER", primary="Intellect",
         stats = { "Haste", "Mastery", "Versatility", "Crit" },
         notes = "Item level first. Haste leads, then Mastery, Versatility, Crit. Season 2 guide order. " .. SIM },
@@ -217,10 +226,12 @@ RT.classes = {
     specs = {
       Brewmaster = { role="TANK", primary="Agility",
         stats = { "Versatility", "Crit", "Mastery", "Haste" },
-        notes = "Item level first. Versatility, Crit and Mastery are all equal; Haste last. Season 2 guide order. " .. SIM },
+        notes = "Item level first. Versatility, Crit and Mastery are all equal; Haste last (defensive). For more damage " ..
+          "Crit leads, then Versatility and Mastery equal, Haste last. Season 2 guide order. " .. SIM },
       Mistweaver = { role="HEALER", primary="Intellect",
         stats = { "Haste", "Crit", "Versatility", "Mastery" },
-        notes = "Item level first. Haste leads, then Crit, Versatility, Mastery. Season 2 guide order. " .. SIM },
+        notes = "Item level first. Raid: Haste leads, then Crit, Versatility, Mastery. Mythic+: Haste, then Mastery, " ..
+          "Crit, Versatility. Season 2 guide order. " .. SIM },
       Windwalker = { role="DAMAGER", primary="Agility",
         stats = { "Haste", "Crit", "Mastery", "Versatility" },
         notes = "Item level first. Haste leads, then Crit; Mastery and Versatility behind. Season 2 guide order. " .. SIM },
@@ -231,10 +242,12 @@ RT.classes = {
     specs = {
       Balance = { role="DAMAGER", primary="Intellect",
         stats = { "Mastery", "Haste", "Crit", "Versatility" },
-        notes = "Item level first. Mastery leads; Haste and Crit are equal behind it, then Versatility. Season 2 guide order. " .. SIM },
+        notes = "Item level first. Mastery leads; Haste and Crit are equal behind it, then Versatility (Keeper of the Grove). " ..
+          "Elune's Chosen puts Haste ahead of Crit. Season 2 guide order. " .. SIM },
       Feral = { role="DAMAGER", primary="Agility",
         stats = { "Mastery", "Haste", "Crit", "Versatility" },
-        notes = "Item level first. Mastery leads, then Haste; Crit and Versatility behind. Season 2 guide order. " .. SIM },
+        notes = "Item level first. Druid of the Claw: Mastery leads, then Haste; Crit and Versatility behind. " ..
+          "Wildstalker puts Crit ahead of Haste. Season 2 guide order. " .. SIM },
       Guardian = { role="TANK", primary="Agility",
         stats = { "Haste", "Versatility", "Crit", "Mastery" },
         notes = "Item level first. Haste, then Versatility, Crit, Mastery. Season 2 guide order. " .. SIM },
