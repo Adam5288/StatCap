@@ -1065,7 +1065,9 @@ end
 -- happens if I equip this now" and an empty socket is worth nothing yet. The
 -- gemmed number is still computed - it is genuinely useful - but it is shown
 -- beside the verdict instead of hidden inside it.
-local function scoreItem(link, role, weights, s, gemmed)
+-- offhand: the item sits (or would sit) in the off hand, which strikes for half damage, so
+-- its weapon DPS counts half there (talents that raise it are not read).
+local function scoreItem(link, role, weights, s, gemmed, offhand)
   local t = statTable(link)
   local score = 0
   if t then
@@ -1100,7 +1102,7 @@ local function scoreItem(link, role, weights, s, gemmed)
   else dpsSlot = MELEE_WEAPONS[equipLoc] end
   if dpsSlot and (weights.weaponDPS or 0) > 0 then
     local dps = getWeaponDPS(link)
-    if dps then score = score + dps * weights.weaponDPS end
+    if dps then score = score + dps * weights.weaponDPS * (offhand and 0.5 or 1) end
   end
   return score
 end
@@ -1315,7 +1317,7 @@ local function CharTotalScore(role, weights, s)
   for slot = 1, 18 do
     local l = slot ~= 4 and GetInventoryItemLink("player", slot)   -- not the shirt
     if l then
-      gear = gear + (scoreItem(l, role, weights, s) or 0)
+      gear = gear + (scoreItem(l, role, weights, s, false, slot == 17) or 0)
       local t = statTable(l) or {}
       for _, stat in ipairs(Whole.CLASSIC_PRIMARY) do
         if type(t[stat]) == "number" then worn[stat] = (worn[stat] or 0) + t[stat] end
@@ -1405,8 +1407,8 @@ local function evalItem(link)
     for _, slot in ipairs({16, 17}) do
       local eqLink = GetInventoryItemLink("player", slot)
       if eqLink then
-        eqScore = eqScore + scoreItem(eqLink, role, weights, s)
-        eqGem = eqGem + scoreItem(eqLink, role, weights, s, true)
+        eqScore = eqScore + scoreItem(eqLink, role, weights, s, false, slot == 17)
+        eqGem = eqGem + scoreItem(eqLink, role, weights, s, true, slot == 17)
         vsNames[#vsNames + 1] = GetItemInfo(eqLink) or "?"
       end
     end
@@ -1445,19 +1447,24 @@ local function evalItem(link)
   end
 
   if Whole.worn(link, slots) then return nil end
-  -- Of two slots that score the same, an empty one wins: the new ring goes there.
-  local eqScore, eqGem, vsLink
+  -- The slot where it gains most: for a ring the weaker ring, for a one-hander while dual
+  -- wielding the main hand (its DPS in full) or the off hand (half). Of two equal gains an
+  -- empty slot wins: the new ring goes there and nothing is given up.
+  local best, vsLink
   for _, slot in ipairs(slots) do
     local eqLink = GetInventoryItemLink("player", slot)
-    local sc = eqLink and scoreItem(eqLink, role, weights, s) or 0
-    if not eqScore or sc < eqScore or (sc == eqScore and not eqLink) then
-      eqScore, vsLink = sc, eqLink
-      eqGem = eqLink and scoreItem(eqLink, role, weights, s, true) or 0
+    local off = slot == 17
+    local mine = (off and scoreItem(link, role, weights, s, false, true)) or itemScore
+    local d = mine - (eqLink and scoreItem(eqLink, role, weights, s, false, off) or 0)
+    if not best or d > best.d or (d == best.d and not eqLink) then
+      local mineGem = (off and scoreItem(link, role, weights, s, true, true)) or itemGem
+      best = { d = d, item = mine, eq = mine - d, itemGem = mineGem,
+               eqGem = eqLink and scoreItem(eqLink, role, weights, s, true, off) or 0 }
+      vsLink = eqLink
     end
   end
-  local eq = eqScore or 0
-  local r = { name = name, delta = itemScore - eq, share = Whole.share(itemScore - eq, total),
-    pct = pctOf(itemScore, eq, not vsLink), pctGemmed = pctOf(itemGem, eqGem or 0, not vsLink),
+  local r = { name = name, delta = best.d, share = Whole.share(best.d, total),
+    pct = pctOf(best.item, best.eq, not vsLink), pctGemmed = pctOf(best.itemGem, best.eqGem, not vsLink),
     vsName = vsLink and (GetItemInfo(vsLink) or "?") or "empty slot",
     offspec = offspecIcon }
   CalibLog(link, equipLoc, r, role, weights, s)
@@ -3240,8 +3247,11 @@ do
     return w
   end
 
-  -- s: the item's stats, when the caller has read them already
-  ns.ForeverItemScore = function(link, sd, equipLoc, s)
+  -- s: the item's stats, when the caller has read them already. offhand: it sits (or would
+  -- sit) in the off hand, which strikes for half damage - its weapon DPS counts half. Counted
+  -- in full, a one-hander with +5.6 DPS over the off-hand read BIG (+8% overall) for a level-36
+  -- dual-wielding warrior it makes about 2% stronger (dump, 9 Dec 2026).
+  ns.ForeverItemScore = function(link, sd, equipLoc, s, offhand)
     local w = listWeights(sd)
     s = s or ns.ForeverItemStats(link)
     local score = 0
@@ -3252,7 +3262,7 @@ do
     local loc = equipLoc or select(4, GetItemInfoInstant(link))
     local melee = sd.attack == "melee" and MELEE_WEAPONS[loc]
     local ranged = sd.attack == "ranged" and RANGED_WEAPONS[loc]
-    if s.dps and (melee or ranged) then score = score + s.dps * DPS_BUDGET end
+    if s.dps and (melee or ranged) then score = score + s.dps * DPS_BUDGET * (offhand and 0.5 or 1) end
     return score
   end
 
@@ -3288,7 +3298,7 @@ do
       local link = slot ~= 4 and GetInventoryItemLink("player", slot)   -- not the shirt
       if link then
         local s = ns.ForeverItemStats(link)
-        gear = gear + ns.ForeverItemScore(link, sd, nil, s)
+        gear = gear + ns.ForeverItemScore(link, sd, nil, s, slot == 17)
         for _, stat in ipairs(PRIMARY) do worn[stat] = (worn[stat] or 0) + (s[stat] or 0) end
       end
     end
@@ -3340,21 +3350,31 @@ do
       if GetInventoryItemLink("player", slot) == link then return nil end
     end
     local name = GetItemInfo(link) or (link:match("%[(.-)%]")) or "item"
-    local itemScore = ns.ForeverItemScore(link, sd, equipLoc)
-    -- What it competes with: both hands together, or the weaker of two slots. Of two that
-    -- score the same, an empty one wins: the new ring goes there and nothing is given up.
-    -- "empty" means no item at all - a staff that scores nothing for a caster is still worn.
-    local eqScore, empty
-    for _, slot in ipairs(list) do
-      local eqLink = GetInventoryItemLink("player", slot)
-      local sc = eqLink and ns.ForeverItemScore(eqLink, sd) or 0   -- an empty slot scores 0
-      if combined then
-        eqScore, empty = (eqScore or 0) + sc, empty ~= false and not eqLink
-      elseif not eqScore or sc < eqScore or (sc == eqScore and not eqLink) then
-        eqScore, empty = sc, not eqLink
+    local st = ns.ForeverItemStats(link)
+    -- What it competes with: both hands together (a two-hander), or else the slot where it
+    -- gains most - for a ring the weaker ring; for a one-hander while dual wielding the main
+    -- hand (its DPS in full) or the off hand (half). Of two equal gains an empty slot wins:
+    -- the new ring goes there and nothing is given up. "Empty" means no item at all - a staff
+    -- that scores nothing for a caster is still worn.
+    local delta, empty
+    if combined then
+      local eqScore = 0
+      empty = true
+      for _, slot in ipairs(list) do
+        local eqLink = GetInventoryItemLink("player", slot)
+        if eqLink then
+          eqScore, empty = eqScore + ns.ForeverItemScore(eqLink, sd, nil, nil, slot == 17), false
+        end
+      end
+      delta = ns.ForeverItemScore(link, sd, equipLoc, st) - eqScore
+    else
+      for _, slot in ipairs(list) do
+        local eqLink = GetInventoryItemLink("player", slot)
+        local sc = eqLink and ns.ForeverItemScore(eqLink, sd, nil, nil, slot == 17) or 0   -- an empty slot scores 0
+        local d = ns.ForeverItemScore(link, sd, equipLoc, st, slot == 17) - sc
+        if not delta or d > delta or (d == delta and not eqLink) then delta, empty = d, not eqLink end
       end
     end
-    local delta = itemScore - (eqScore or 0)
     -- How much stronger the item makes the character: the gain as a share of everything the
     -- character has (ns.ForeverCharTotal), not of the item it replaces. Measured against the
     -- old item, a weak slot inflated everything: six armor over a pair of five-armor shoes
