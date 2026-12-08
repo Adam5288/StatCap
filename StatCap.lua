@@ -1133,16 +1133,20 @@ local function retailSpecSD()
   return sd
 end
 
+-- The stats an item gives, in points: the primary at 1, the secondaries by the spec's
+-- order, stamina a little. Item level is in here through the stats it buys - it used
+-- to be scored on its own as well (ilvl x 10), which made every item weigh about the
+-- same and is no measure of how much stronger it makes you. Returns the score and
+-- the primary stat it carries, which the whole character needs to find its own base.
 local function retailItemScore(link, sd)
-  local ilvl = num(safe(GetDetailedItemLevelInfo, link))
-  local score = ilvl * 10   -- ilvl dominates by design
+  local score, prim = 0, 0
   local stats = safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
   if type(stats) == "table" then
-    local prim
     if sd.primary == "Strength" then prim = stats.ITEM_MOD_STRENGTH_SHORT
     elseif sd.primary == "Agility" then prim = stats.ITEM_MOD_AGILITY_SHORT
     else prim = stats.ITEM_MOD_INTELLECT_SHORT end
-    score = score + num(prim) * 1.0
+    prim = tonumber(prim) or 0
+    score = score + prim * 1.0
     -- Secondary weights by priority rank: #1 = 0.82, #2 = 0.64, #3 = 0.46, #4 = 0.28
     local w = {}
     for i, st in ipairs(sd.stats or {}) do w[st] = 1.0 - i * 0.18 end
@@ -1152,7 +1156,75 @@ local function retailItemScore(link, sd)
     end
     score = score + num(stats.ITEM_MOD_STAMINA_SHORT) * 0.05
   end
-  return score
+  return score, prim
+end
+
+------------------------------------------------------------------------
+-- THE WHOLE CHARACTER (every client from 1.3.0; Forever since 1.2.1).
+-- An upgrade's percent is how much stronger the item makes YOU: its gain as a
+-- share of everything you have - all you wear plus your own base stats - not of
+-- the item it replaces. Measured against the old item, a weak slot inflated
+-- everything: a low-level item read +100% and small slots shouted BIG while
+-- moving the character a fraction of a percent. Rounded to a tenth here, once,
+-- so the tooltip line, the badge and their steps all read the same number.
+------------------------------------------------------------------------
+local Whole = {}   -- one local for the lot: the main chunk is at Lua's 200-local limit
+do
+  local lastPrimaries
+  -- The five primaries off the character sheet, Strength to Spirit. In combat the sheet
+  -- can turn secret: keep the last one read, and before there is one say nothing - a
+  -- hidden sheet counted as zero would shrink the character to its gear again.
+  function Whole.sheet()
+    local out = {}
+    for i = 1, 5 do
+      local ok, _, v = pcall(UnitStat, "player", i)
+      if not ok or (issecretvalue and issecretvalue(v)) then v = nil end
+      v = tonumber(v) or (lastPrimaries and lastPrimaries[i])
+      if v == nil then return nil end
+      out[i] = v
+    end
+    lastPrimaries = out
+    return out
+  end
+
+  function Whole.share(delta, total)
+    if not delta or not total or total <= 0 then return nil end
+    return math.floor(delta / total * 1000 + 0.5) / 10
+  end
+
+  -- The worn item is never its own upgrade: hovered on the character panel, a ring
+  -- read as an upgrade over its weaker twin in the other ring slot.
+  function Whole.worn(link, slots)
+    for _, slot in ipairs(slots) do
+      if GetInventoryItemLink("player", slot) == link then return true end
+    end
+    return false
+  end
+end
+
+Whole.RETAIL_PRIMARY = { Strength = 1, Agility = 2, Intellect = 4 }   -- UnitStat's order
+-- Retail: the worn gear scored as above, plus the primary stat the character has
+-- without it. Counted again only when a worn item, the sheet or the spec changes.
+function Whole.retail(sd)
+  local eff = Whole.sheet()
+  if not eff then return nil end
+  local idx = Whole.RETAIL_PRIMARY[sd.primary] or 4
+  local key = { tostring(sd), eff[idx] }
+  for slot = 1, 18 do key[#key + 1] = GetInventoryItemLink("player", slot) or "" end
+  key = table.concat(key, ";")
+  local c = curCtx.wholeRetail
+  if c and c.key == key then return c.total end
+  local gear, wornPrim = 0, 0
+  for slot = 1, 18 do
+    local l = slot ~= 4 and GetInventoryItemLink("player", slot)   -- not the shirt
+    if l then
+      local sc, prim = retailItemScore(l, sd)
+      gear, wornPrim = gear + sc, wornPrim + prim
+    end
+  end
+  local total = gear + math.max(0, eff[idx] - wornPrim)
+  curCtx.wholeRetail = { key = key, total = total }
+  return total
 end
 
 -- Retail has had no ranged slot since Warlords: bows, guns and crossbows are
@@ -1202,44 +1274,60 @@ local function retailEvalItem(link)
   if not SLOTMAP[equipLoc] then return nil end
   if cannotEquip(link) or ClassLocked(link) then return nil end
   local slots, combined = retailSlots(link, equipLoc)
-  if not slots then return nil end
+  if not slots or Whole.worn(link, slots) then return nil end
   local name = GetItemInfo(link) or (link:match("%[(.-)%]")) or "item"
   local itemScore = retailItemScore(link, sd)
-  local eqScore
+  -- What it competes with: both hands together, or the weaker of two slots. Of two that
+  -- score the same, an empty one wins. "Empty" means no item at all: a worn item that
+  -- scores nothing for this spec is still worn, and replacing it is no empty slot.
+  local eqScore, empty
   for _, slot in ipairs(slots) do
     local eqLink = GetInventoryItemLink("player", slot)
     local sc = eqLink and retailItemScore(eqLink, sd) or 0   -- empty slot scores 0
     if combined then
-      eqScore = (eqScore or 0) + sc
-    elseif not eqScore or sc < eqScore then
-      eqScore = sc
+      eqScore, empty = (eqScore or 0) + sc, empty ~= false and not eqLink
+    elseif not eqScore or sc < eqScore or (sc == eqScore and not eqLink) then
+      eqScore, empty = sc, not eqLink
     end
   end
-  local eq = eqScore or 0
-  local delta = itemScore - eq
-  local pct = (eq > 0) and (delta / eq * 100) or nil
-  return { name = name, delta = delta, pct = pct }
+  local delta = itemScore - (eqScore or 0)
+  local share = Whole.share(delta, Whole.retail(sd))
+  if not share then return nil end
+  return { name = name, delta = delta, share = share, pct = (not empty) and share or nil }
 end
 
--- Evaluate a hovered item; returns { name, delta, noEquip } or nil if not gear
--- Phase 1 of the denominator experiment: what SHOULD an upgrade percent mean?
--- Today's percent is relative to the old item in the slot, which inflates small
--- slots (a ranged stat-stick reads +32% while moving a few points). The honest
--- scale is delta over the WHOLE equipped gear score - but its tier thresholds
--- must be calibrated from real play, not guessed. So: behavior unchanged, and
--- with /stc calib ON every verdict quietly records BOTH percentages to
--- StatCapDB.pctlog (capped, deduped) for reading off SavedVariables later.
+-- The whole character on the classic engine (TBC): everything worn, scored with the
+-- live cap-aware weights, plus the five primaries the character has without that gear
+-- (the sheet minus what the worn items give). Counted again only when something it is
+-- made of changes: a worn item, a stat on the sheet, the caps, the role or its weights.
+-- (/stc calib still logs the share next to each verdict, for reading off later.)
+Whole.CLASSIC_PRIMARY = { "strength", "agility", "stamina", "intellect", "spirit" }   -- UnitStat's order
 local function CharTotalScore(role, weights, s)
-  if curCtx.charTotal then return curCtx.charTotal end
-  local total = 0
+  local eff = Whole.sheet()
+  if not eff then return nil end
+  local key = { role or "", tostring(weights), s.meleeHitTotal or 0, s.rangedHitTotal or 0,
+    s.spellHitTotal or 0, s.expertiseSkill or 0, s.defenseSkill or 0, table.concat(eff, ",") }
+  for slot = 1, 18 do key[#key + 1] = GetInventoryItemLink("player", slot) or "" end
+  key = table.concat(key, ";")
+  local c = curCtx.charTotal
+  if c and c.key == key then return c.total end
+  local gear, worn = 0, {}
   for slot = 1, 18 do
-    if slot ~= 4 then   -- shirt
-      local l = GetInventoryItemLink("player", slot)
-      if l then total = total + (scoreItem(l, role, weights, s) or 0) end
+    local l = slot ~= 4 and GetInventoryItemLink("player", slot)   -- not the shirt
+    if l then
+      gear = gear + (scoreItem(l, role, weights, s) or 0)
+      local t = statTable(l) or {}
+      for _, stat in ipairs(Whole.CLASSIC_PRIMARY) do
+        if type(t[stat]) == "number" then worn[stat] = (worn[stat] or 0) + t[stat] end
+      end
     end
   end
-  curCtx.charTotal = total
-  return total
+  local own = 0
+  for i, stat in ipairs(Whole.CLASSIC_PRIMARY) do
+    own = own + math.max(0, eff[i] - (worn[stat] or 0)) * effWeight(stat, weights[stat], role, s)
+  end
+  curCtx.charTotal = { key = key, total = gear + own }
+  return gear + own
 end
 
 local calibSeen = {}
@@ -1253,7 +1341,7 @@ local function CalibLog(link, equipLoc, r, role, weights, s)
   local function r1(v) return v and math.floor(v * 10 + 0.5) / 10 or nil end
   log[#log + 1] = { n = r.name, loc = equipLoc, d = math.floor((r.delta or 0) + 0.5),
     ps = r1(r.pct), psg = r1(r.pctGemmed),
-    pt = (total > 0) and r1((r.delta or 0) / total * 100) or nil,
+    pt = (total and total > 0) and r1((r.delta or 0) / total * 100) or nil,
     when = date("%m-%d %H:%M") }
 end
 
@@ -1298,13 +1386,21 @@ local function evalItem(link)
   -- comparison below, so "gemmed" compares two fully-gemmed items rather than
   -- your real gear against a candidate's wishful thinking.
   local itemGem = scoreItem(link, role, weights, s, true)
-  local function pctOf(item, eq) return (eq > 0) and ((item - eq) / eq * 100) or nil end
+  -- The gain as a share of the whole character (CharTotalScore), not of the old item;
+  -- nil over an empty slot, where the verdict says "empty slot" instead of a number.
+  local total = CharTotalScore(role, weights, s)
+  if not total or total <= 0 then return nil end
+  local function pctOf(item, eq, empty)
+    if empty then return nil end
+    return Whole.share(item - eq, total)
+  end
 
   -- A two-hander occupies BOTH weapon slots: equipping it means giving up whatever is in
   -- the off-hand (a second weapon for a dual-wielder, a shield for a tank, a held item for
   -- a caster). So it must beat main-hand + off-hand COMBINED, not just the main-hand. This
   -- is why a 2H is (correctly) NOT an upgrade for a dual-wielding Fury warrior/rogue/etc.
   if equipLoc == "INVTYPE_2HWEAPON" then
+    if Whole.worn(link, { 16 }) then return nil end
     local eqScore, eqGem, vsNames = 0, 0, {}
     for _, slot in ipairs({16, 17}) do
       local eqLink = GetInventoryItemLink("player", slot)
@@ -1314,8 +1410,9 @@ local function evalItem(link)
         vsNames[#vsNames + 1] = GetItemInfo(eqLink) or "?"
       end
     end
-    local r = { name = name, delta = itemScore - eqScore,
-      pct = pctOf(itemScore, eqScore), pctGemmed = pctOf(itemGem, eqGem),
+    local bothEmpty = #vsNames == 0
+    local r = { name = name, delta = itemScore - eqScore, share = Whole.share(itemScore - eqScore, total),
+      pct = pctOf(itemScore, eqScore, bothEmpty), pctGemmed = pctOf(itemGem, eqGem, bothEmpty),
       vsName = (#vsNames > 0) and table.concat(vsNames, " + ") or "empty slot",
       offspec = offspecIcon }
     CalibLog(link, equipLoc, r, role, weights, s)
@@ -1347,18 +1444,20 @@ local function evalItem(link)
     end
   end
 
+  if Whole.worn(link, slots) then return nil end
+  -- Of two slots that score the same, an empty one wins: the new ring goes there.
   local eqScore, eqGem, vsLink
   for _, slot in ipairs(slots) do
     local eqLink = GetInventoryItemLink("player", slot)
     local sc = eqLink and scoreItem(eqLink, role, weights, s) or 0
-    if not eqScore or sc < eqScore then
+    if not eqScore or sc < eqScore or (sc == eqScore and not eqLink) then
       eqScore, vsLink = sc, eqLink
       eqGem = eqLink and scoreItem(eqLink, role, weights, s, true) or 0
     end
   end
   local eq = eqScore or 0
-  local r = { name = name, delta = itemScore - eq,
-    pct = pctOf(itemScore, eq), pctGemmed = pctOf(itemGem, eqGem or 0),
+  local r = { name = name, delta = itemScore - eq, share = Whole.share(itemScore - eq, total),
+    pct = pctOf(itemScore, eq, not vsLink), pctGemmed = pctOf(itemGem, eqGem or 0, not vsLink),
     vsName = vsLink and (GetItemInfo(vsLink) or "?") or "empty slot",
     offspec = offspecIcon }
   CalibLog(link, equipLoc, r, role, weights, s)
@@ -1371,16 +1470,16 @@ end
 -- tiers for the same thing, and they would drift the moment each picked its own.
 local function shownPct(r)
   if not r then return nil end
-  if r.pctGemmed and r.pct and r.pctGemmed > r.pct + 0.5 then return r.pctGemmed, true end
+  -- a tenth of the whole character: the smallest step the line can show
+  if r.pctGemmed and r.pct and r.pctGemmed > r.pct + 0.1 then return r.pctGemmed, true end
   return r.pct, false
 end
 
 -- The two steps of the upgrade ladder - BIG (the skull) and strong (amber) - and the
--- floors, in the units the percent is measured in. Everywhere but Forever that is the
--- item in the slot: BIG from 25%, strong from 10%.
---
--- Forever measures the gain against the whole character instead (ns.ForeverEvalItem), so
--- one item moves the number far less, and its steps are set for that scale on purpose:
+-- floors, in the units the percent is measured in: the whole character, on every client
+-- since 1.3.0 (Forever since 1.2.1; before that the item in the slot, BIG from 25% and
+-- strong from 10%). One item moves that number far less, and the steps are set for that
+-- scale on purpose - worked out on Forever, checked on the other clients by dump:
 --   BIG from 5%: the item alone adds a twentieth of everything the list values - about
 --     what one average slot carries on a fully geared character. A staff with +3 Intellect
 --     and +2 Stamina over a plain one is 5.6% for a level-8 mage.
@@ -1395,8 +1494,7 @@ end
 -- choice made on the old scale keeps its place on this one.
 ns.FV = { big = 5, strong = 2, notice = 0.5, floors = { [1] = 0.5, [5] = 1, [10] = 2, [25] = 5 } }
 function ns.UpgradeSteps()
-  if FOREVER then return ns.FV.big, ns.FV.strong end
-  return 25, 10
+  return ns.FV.big, ns.FV.strong
 end
 
 -- How small an upgrade is still worth mentioning. Presentation only: the score
@@ -1406,20 +1504,19 @@ end
 -- must agree on what counts, or an item gets a badge and no verdict.
 local function badgeFloor()
   local choice = (StatCapDB and StatCapDB.minUpgrade) or 1
-  if FOREVER then return ns.FV.floors[choice] or ns.FV.notice end
-  return choice
+  return ns.FV.floors[choice] or ns.FV.notice
 end
 
--- Whether an upgrade of p clears the player's floor. On Forever a floor never hides a
+-- Whether an upgrade of p clears the player's floor. A floor never hides a
 -- skull: that percent is rounded to a tenth, so an item can land exactly on the BIG step,
 -- and "big upgrades only" must still show it.
 function ns.ClearsFloor(p)
   if p > badgeFloor() then return true end
-  return FOREVER and p >= ns.FV.big or false
+  return p >= ns.FV.big
 end
 
 -- An empty slot: anything worth a line fills it, and BIG says so - one point of score, as
--- always. On Forever also any gain that would get a line over a worn item, so an empty
+-- always. Also any gain that would get a line over a worn item, so an empty
 -- slot never reads quieter than a junk one: a cloak with +1 Intellect is 1.7% of a level-8
 -- mage, a fraction of one point. A ring with one Stamina (0.3%) still gets nothing.
 function ns.EmptyWorthIt(r)
@@ -1447,8 +1544,8 @@ end
 
 -- Verdict label + colours (hex for panel, r,g,b for tooltip)
 -- Only surface UPGRADES; downgrades / sidegrades / non-comparable show nothing (nil)
--- Colour scale: green arrow = solid upgrade, gold arrow = strong (10%+; Forever 2%+),
--- PURPLE SKULL = BIG upgrade (25%+; Forever 5%+; or an empty slot) - it kills your old
+-- Colour scale: green arrow = solid upgrade, gold arrow = strong (2%+ overall),
+-- PURPLE SKULL = BIG upgrade (5%+ overall, or an empty slot) - it kills your old
 -- item. The steps live in ns.UpgradeSteps, shared with the badge.
 local function verdictOf(r)
   -- Icon size is configurable (/stc icon N, default 14); the skull stays 2px bigger.
@@ -1500,8 +1597,8 @@ local function verdictOf(r)
   -- see it and "only tell me about 25%+" would silently do nothing.
   if not ns.ClearsFloor(p) then return nil end
   local big, strong = ns.UpgradeSteps()
-  -- Forever's percent is of the whole character, so the line says so, to a tenth:
-  -- "+1.7% overall". Everywhere else it is the slot's, in whole percents.
+  -- The percent is of the whole character, so the line says so, to a tenth:
+  -- "+1.7% overall". (The fallback is the old slot percent, which nothing sets now.)
   local num = r.share and string.format("+%.1f%% overall", math.min(p, 999))
     or string.format("+%d%%", math.min(math.floor(p + 0.5), 999))
   if p >= big then
@@ -4681,18 +4778,13 @@ end
 -- nothing without being told to, is the whole point of the addon. Pawn already
 -- exists for people who want to tune weights, and a StatCap whose numbers you
 -- can break is just a worse Pawn.
--- The first value of each choice is what the menu saves. Forever shows the same four
--- choices on its own scale (ns.FV.floors), so a saved choice keeps its place there.
-local UPGRADE_FLOORS = FOREVER and {
+-- The first value of each choice is what the menu saves. The four choices are shown on
+-- the whole-character scale (ns.FV.floors), so a choice saved before 1.3.0 keeps its place.
+local UPGRADE_FLOORS = {
   { 1,  "anything (" .. ns.FV.floors[1] .. "%)" },
   { 5,  ns.FV.floors[5] .. "%" },
   { 10, ns.FV.floors[10] .. "%" },
   { 25, "big upgrades only (" .. ns.FV.floors[25] .. "%)" },
-} or {
-  { 1,  "anything (1%)" },
-  { 5,  "5%" },
-  { 10, "10%" },
-  { 25, "big upgrades only (25%)" },
 }
 local BADGE_SIZES = { 14, 18, 22, 26 }
 local ICON_SIZES = { 12, 14, 18, 22 }
@@ -4960,8 +5052,8 @@ local function CreateGlowBadge(parent, surface)
   return holder
 end
 
--- Same tiers and colours as the tooltip verdict: green + (solid), gold + (10%+;
--- Forever 2%+), purple skull (25%+; Forever 5%+; or an empty slot), from the same
+-- Same tiers and colours as the tooltip verdict: green + (solid), gold + (2%+
+-- overall), purple skull (5%+ overall, or an empty slot), from the same
 -- ns.UpgradeSteps. The skull texture is height 0 = follows the font size, so
 -- everything scales together via /stc badge N.
 ApplyGlowBadge = function(holder, pct, tier)
@@ -6064,6 +6156,32 @@ local function DumpPanel()
                           groups = t.groups, noNames = t.noNames, unmatched = t.unmatched, bought = t.talents,
                           pick = (pc or "?") .. " / " .. (ps or "none"), detected = detected },
               verdicts = scores, character = total and { total = total, gear = gearPart, own = ownPart } or nil }
+  end
+  if not FOREVER and not MISTS and not ns.ERA then
+    -- Retail and TBC (1.3.0): the verdict on everything carried, and the whole character
+    -- its percent is a share of - so one dump on real gear shows whether the steps sit right.
+    local getLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
+    local getSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+    local verdicts = {}
+    for bag = 0, 4 do
+      for slot = 1, tonumber(safe(getSlots, bag)) or 0 do
+        local link = safe(getLink, bag, slot)
+        local r = type(link) == "string" and #verdicts < 60 and evalItem(link)
+        if r then
+          verdicts[#verdicts + 1] = string.format("bag%d/%d %s: delta %.1f, %s%% overall%s%s", bag, slot,
+            r.name or "?", r.delta or 0, tostring(r.share), r.pct and "" or " (empty slot)",
+            (r.pctGemmed and r.pctGemmed ~= r.pct) and (", gemmed " .. r.pctGemmed .. "%") or "")
+        end
+      end
+    end
+    local total
+    if RETAIL then
+      local sd = retailSpecSD()
+      total = sd and Whole.retail(sd)
+    elseif curCtx.role then
+      total = CharTotalScore(curCtx.role, curCtx.weights or {}, ReadStats())
+    end
+    d.whole = { verdicts = verdicts, character = total }
   end
   d.oldName = ns.oldName
   StatCapDB.panelDump = d
