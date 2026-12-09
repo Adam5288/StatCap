@@ -3,6 +3,62 @@
 
 ---
 
+# StatCap 1.3.0
+
+## Upgrade lines and bag badges on Classic Era and Mists
+
+Classic Era and Mists of Pandaria now judge items too: the upgrade line on item tooltips and
+the badge in your bags, by your spec's stat list. On Mists, hit and expertise count in full
+below the cap and very little past it. Season of Discovery shows cap bars only and no upgrade
+lines, since its runes change what each spec wants.
+
+## One scale for upgrades on every client
+
+The percent on an upgrade is now how much stronger the item makes you overall - your gear and
+your own base stats together - on Retail, TBC, Classic Era and Mists, as on Forever. The line
+says so: "UPGRADE (+1.7% overall)". On Retail and TBC the numbers are smaller than before, and
+a big one means a big gain whichever slot it is in: the purple skull starts at 5%, amber at
+2%, and a gain under half a percent stays quiet. "Flag upgrades above" offers 0.5%, 1%, 2% and
+5%, and your choice keeps its place. On Retail the line now weighs an item's stats alone, not
+its item level.
+
+## Off-hand weapons count half
+
+On TBC, Classic Era, Mists and Forever an off-hand weapon's damage counts half, as it strikes
+for half, and a one-hander is judged in the hand where it helps you most.
+
+## Upgrade lines in every game language
+
+StatCap now reads items in every language the classic clients offer - German, French, Spanish,
+Russian, Korean, Chinese and Portuguese - so upgrade lines and bag badges work there on TBC,
+Classic Era, Mists and Forever. Retail already did, Italian included.
+
+## Survival Hunter in melee on Forever
+
+Survival Hunter on Forever is judged as a melee spec that keeps its bow, the way Forever's
+guides play it. The panel shows a melee and a ranged hit bar, the list shows your melee
+numbers, and upgrade lines count your melee weapon in full and your bow at half.
+
+## More of Forever's own stat lists
+
+Fury Warrior, Holy Paladin, Discipline Priest, Assassination, Combat and Subtlety Rogue,
+Elemental and Enhancement Shaman, and Balance and Restoration Druid now follow Forever's own
+launch guides, which makes 22 of 28 trees with Forever's order. Destruction Warlock now puts hit
+above crit, Frost Mage gains a spell haste row and Arms Warrior puts haste above agility.
+
+## Four more stat lists on Classic Era
+
+Arms Warrior, Protection Paladin, Arcane Mage and Restoration Druid now have a stat order of
+their own on Classic Era.
+
+## Retail after 12.1.7
+
+Every spec's stat order is current for patch 12.1.7. The notes now name the variants the guides
+give for Protection Paladin, Beast Mastery, Survival, Holy Priest, Arcane, Brewmaster,
+Mistweaver, Balance and Feral.
+
+---
+
 # StatCap 1.2.5 (Retail)
 
 *11 November 2026*

@@ -70,6 +70,15 @@ def main():
             % (version, label, version)
         )
 
+    # Every section opens with its date in italics. The date is set only once it is
+    # known - on release day - so a section written ahead of the release has none,
+    # and that stops the release here until it is set.
+    if not re.match(r"\*\d{1,2} [A-Z][a-z]+ \d{4}\*\s*\n", body + "\n"):
+        sys.exit(
+            "The '# StatCap %s' section has no date line yet ('*9 December 2026*' under\n"
+            "the heading). Set the release day before publishing." % version
+        )
+
     # Every release ends with the support line. It lives here, not in
     # CHANGELOG.md, so it cannot be forgotten, cannot be worded two ways, and
     # does not repeat down the file when someone reads the whole history.

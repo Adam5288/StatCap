@@ -2,7 +2,7 @@
 ## Title: StatCap
 ## Notes: Hit caps from your weapon skill, weapon skill itself, and your talent tree's stat priority, for Classic Era
 ## Author: Adam
-## Version: 1.2.3
+## Version: 1.3.0
 ## SavedVariables: StatCapDB
 ## OptionalDeps: StatCoach
 ## IconTexture: Interface\AddOns\StatCap\Media\logo
