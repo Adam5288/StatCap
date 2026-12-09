@@ -22,6 +22,7 @@ import os
 
 SRC = "C:/Users/Adamr/CoachProbe/forever_talents"
 MAP = os.path.join(SRC, "talent_tree-2026-11-08.json")
+SPELLS = os.path.join(SRC, "talent_spell-2026-12-09.json")
 # Next to this folder's parent, wherever the repo lives.
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "StatCapData_Forever.lua")
 
@@ -343,7 +344,7 @@ def main():
      build 69977) and its three classic talent trees live inside ONE trait tree, so the game
      cannot be asked which tree you play. StatCap reads the points spent in each tree off the
      game's own tree headings (the talent window's three trait groups) and counts by talent
-     name only on a client that offers no such counts. Which tree a talent sits in: Forever's
+     (spell id, then English name) only on a client that offers no such counts. Which tree a talent sits in: Forever's
      talents after the 2-4 Nov 2026 rework, from Wowhead's Forever talent data and Icy Veins'
      calculator (read 8 Nov 2026; for Shaman Wowhead's alone, Icy Veins' file predating the
      4 Nov changes). The order of the trees is Era's (StatCapData_Era.lua tabSpec), so tree 1
@@ -379,6 +380,23 @@ F.talentTree = {''')
         out.append("  %s = {" % cls)
         for name in sorted(seen):
             out.append("    [%s] = %d," % (lua_str(name), seen[name]))
+        out.append("  },")
+    out.append("}")
+
+    # The same trees by the talent's spell id, which reads the same in every client language
+    # (the names above are English): written by gen_locale_data.py --harvest from Forever's own
+    # trait data. A spell id whose tree is not the one its name has above stops the run.
+    spell = json.load(io.open(SPELLS, encoding="utf-8"))["talentSpell"]
+    out.append('''
+-- [CLASS] = { [talent spell id] = tree }: the same trees by spell id, which every client
+-- language shares (Forever's trait data on wago.tools, read 9 Dec 2026). Tried before the names.
+F.talentSpell = {''')
+    for cls in CLASSES:
+        out.append("  %s = {" % cls)
+        for sid, tree in sorted(spell.get(cls, {}).items(), key=lambda x: int(x[0])):
+            if tree not in set(trees[cls].values()) or tree not in (1, 2, 3):
+                raise SystemExit("%s spell %s: tree %r" % (cls, sid, tree))
+            out.append("    [%d] = %d," % (int(sid), tree))
         out.append("  },")
     out.append("}")
 

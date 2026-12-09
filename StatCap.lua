@@ -907,7 +907,7 @@ do
     local head = type(fmt) == "string" and (fmt:match("^(.-)%%s") or fmt) or nil
     head = head and head:gsub("%s+$", "")
     if not head or head == "" then return fallback end
-    return head:lower():gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
+    return ns.lower(head):gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
   end
   LINES.socketBonus = "^" .. prefixOf(rawget(_G, "ITEM_SOCKET_BONUS"), "socket bonus")
   LINES.setBonus = "^%(%d+%)%s*" .. prefixOf(rawget(_G, "ITEM_SET_BONUS"), "set:")
@@ -5919,7 +5919,7 @@ if not RETAIL and not MISTS and not ns.ERA then
     for i = 1, select("#", ...) do
       local v = rawget(_G, (select(i, ...)))
       if type(v) == "string" and v ~= "" then
-        v = v:lower()
+        v = ns.lower(v)
         if not seen[v] then seen[v] = true; out[#out + 1] = v end
       end
     end
@@ -5950,7 +5950,7 @@ if not RETAIL and not MISTS and not ns.ERA then
     local fs = _G["GameTooltipTextLeft1"]
     local t = fs and fs:GetText()
     if type(t) ~= "string" then return "" end
-    return (t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s+", ""):lower())
+    return ns.lower((t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s+", "")))
   end
   local function TooltipWantsCaps()
     local low = TooltipTitle()
