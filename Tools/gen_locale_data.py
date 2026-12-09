@@ -470,6 +470,28 @@ def en_lines(gs, enchants):
 JOINS = re.compile(r"\s*(?:/|,|，|、|&|和|及|\s(?:and|und|et|y|e|и)\s)\s*")
 
 
+def name_pieces(name):
+    """The name cut at its joins, each piece holding a number. A piece without one belongs to its
+    neighbour: "+13 aux soins et dégâts des sorts/+15 Intelligence" is two pieces, not "+13 aux soins"
+    and "dégâts des sorts" (one stat, spell power) - after the piece before it where the number comes
+    first ("+13 aux soins"), else before the next ("Sanación y daño con hechizos +13")."""
+    parts = re.split("(" + JOINS.pattern + ")", name)
+    segs, seps = parts[0::2], parts[1::2]
+    out, pending = [], None
+    for k, seg in enumerate(segs):
+        sep = seps[k - 1] if k else ""
+        if re.search(r"\d", seg):
+            out.append(seg if pending is None else pending + sep + seg)
+            pending = None
+        elif pending is None and out and re.match(r"\s*[+-]?\s*\d", out[-1]):
+            out[-1] = out[-1] + sep + seg
+        else:
+            pending = seg if pending is None else pending + sep + seg
+    if pending is not None and out:
+        out[-1] = out[-1] + seps[-1] + pending
+    return [x.strip() for x in out if x.strip()]
+
+
 def enchant_lines(gs, enchants):
     # the judge: English with its own list, so the caster gems count in every language too
     en_parse = parser(gs["enUS"], "enUS", EN_WORDS)
@@ -491,6 +513,9 @@ def enchant_lines(gs, enchants):
             w = re.sub(r"(?<!\d)%d(?!\d)" % v, "#", ln)
             if stat == "mp5" and v != 5 and re.findall(r"\d+", w) not in ([], ["5"]):
                 return None
+            # a piece keeps no other number ("+# sanación +11 daño de hechizos" is two stats, not one)
+            if en_nums is not None and re.findall(r"\d+", w) not in ([], ["5"] if stat == "mp5" else []):
+                return None
             return None if (w == "#" or "%" in w) else w
 
         words = {}
@@ -505,11 +530,8 @@ def enchant_lines(gs, enchants):
                 # Several stats in one name ("+20 Healing and +7 Spell Damage"), or one stat beside a
                 # percentage ("+12 golpe crítico con hechizo y 3% daño crítico aumentado"): each piece
                 # between the joins of the name in this language that holds one of the numbers is that
-                # stat's wording ("+# к лечению"). Some words only ever appear this way. Only where every
-                # piece holds a number: "+18 Heilung und Zauberschaden" is one stat, not "+# Heilung".
-                pieces = [x.strip() for x in JOINS.split(names.get(i) or "") if x and x.strip()]
-                if not all(re.search(r"\d", x) for x in pieces):
-                    pieces = []
+                # stat's wording ("+# к лечению"). Some words only ever appear this way.
+                pieces = name_pieces(names.get(i) or "")
                 for stat, v in t.items():
                     has = [x for x in pieces if re.search(r"(?<!\d)%d(?!\d)" % v, x)]
                     if len(has) == 1:
