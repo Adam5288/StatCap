@@ -10,8 +10,9 @@ Three tables, each between "-- BEGIN gen_locale_data" and "-- END gen_locale_dat
                        enchant shows in the tooltip under the enchantment's own name, which other
                        languages do not build from the game's short stat names ("+30 Hit Rating" is
                        "+30 au score de toucher", "적중도 +30"). Read off SpellItemEnchantment: an
-                       enchantment the English parser in StatCap.lua reads as exactly one stat gives
-                       that stat's wording in each language, its number replaced by "#".
+                       enchantment the English parser in StatCap.lua (with EN_WORDS) reads as exactly one
+                       stat gives that stat's wording in each language, its number replaced by "#"; a
+                       name with several stats gives one wording per piece between its joins.
   StatCapData_Era.lua  E.TIP_LINES[locale]      Classic Era and Forever "Equip:" lines in percent
                        ("Improves your chance to hit by 1%.") and the fallback lines. They are spell
                        texts, not GlobalStrings: read off Spell.Description_lang for every spell whose
@@ -323,7 +324,7 @@ def check_tip_lines(spells, lines, prod):
 
 
 # ------------------------------------------------------------------------------------------
-# TBC: enchantment names -> wordings, judged by StatCap's own English parser
+# TBC: enchantment names -> wordings, judged by StatCap's own English parser and its list EN_WORDS
 # ------------------------------------------------------------------------------------------
 def parser_code():
     src = io.open(os.path.join(HERE, "StatCap.lua"), encoding="utf-8").read().replace("\r\n", "\n")
@@ -440,9 +441,11 @@ def en_words_read(name):
     return out
 
 
-def en_lines(gs, enchants, truth):
+def en_lines(gs, enchants):
     """D.ENCHANT_LINES.enUS: EN_WORDS, checked against every English name. Stops on a disagreement."""
     en = enchants["enUS"]
+    plain = parser(gs["enUS"], "enUS")
+    truth = {i: plain(n) for i, n in en.items()}
     p = parser(gs["enUS"], "enUS", EN_WORDS)
     lows = [lower(n) for n in en.values()]
     unused = [w for w, _ in EN_WORDS if not any(re.search(word_re(w), x) for x in lows)]
@@ -463,29 +466,56 @@ def en_lines(gs, enchants, truth):
     return list(EN_WORDS), gained, report
 
 
+# what joins the parts of one enchantment name, in the nine languages ("/", "und", "и", "和", ...)
+JOINS = re.compile(r"\s*(?:/|,|，|、|&|和|及|\s(?:and|und|et|y|e|и)\s)\s*")
+
+
 def enchant_lines(gs, enchants):
-    en_parse = parser(gs["enUS"], "enUS")
+    # the judge: English with its own list, so the caster gems count in every language too
+    en_parse = parser(gs["enUS"], "enUS", EN_WORDS)
     en = enchants["enUS"]
     truth = {i: en_parse(n) for i, n in en.items()}
     out, report = {}, []
     for loc in LOCALES:
         names = enchants[loc]
 
-        def word_of(i, v):
-            """the name in this language with the one number v as "#", or None"""
-            ln = names.get(i) or ""
-            if re.findall(r"\d+", en[i]) != [str(int(v))] or len(re.findall(r"(?<!\d)%d(?!\d)" % v, ln)) != 1:
+        def word_of(i, v, stat=None, ln=None, en_nums=None):
+            """the name in this language (or the piece ln of it) with the one number v as "#", or None.
+            Mana per 5 seconds keeps its "5" as words: "+1 mana every 5 sec." is "Alle 5 Sek. # Mana"."""
+            ln = names.get(i) or "" if ln is None else ln
+            nums = re.findall(r"\d+", en[i]) if en_nums is None else en_nums
+            if stat == "mp5" and v != 5:
+                nums = [n for n in nums if n != "5"]
+            if nums != [str(int(v))] or len(re.findall(r"(?<!\d)%d(?!\d)" % v, ln)) != 1:
                 return None
             w = re.sub(r"(?<!\d)%d(?!\d)" % v, "#", ln)
+            if stat == "mp5" and v != 5 and re.findall(r"\d+", w) not in ([], ["5"]):
+                return None
             return None if (w == "#" or "%" in w) else w
 
         words = {}
         for i, t in truth.items():
+            w = None
             if len(t) == 1:
                 stat, v = next(iter(t.items()))
-                w = word_of(i, v)
+                w = word_of(i, v, stat)
                 if w:
                     words.setdefault(w, set()).add(stat)
+            if not w and t and len(set(t.values())) == len(t):
+                # Several stats in one name ("+20 Healing and +7 Spell Damage"), or one stat beside a
+                # percentage ("+12 golpe crítico con hechizo y 3% daño crítico aumentado"): each piece
+                # between the joins of the name in this language that holds one of the numbers is that
+                # stat's wording ("+# к лечению"). Some words only ever appear this way. Only where every
+                # piece holds a number: "+18 Heilung und Zauberschaden" is one stat, not "+# Heilung".
+                pieces = [x.strip() for x in JOINS.split(names.get(i) or "") if x and x.strip()]
+                if not all(re.search(r"\d", x) for x in pieces):
+                    pieces = []
+                for stat, v in t.items():
+                    has = [x for x in pieces if re.search(r"(?<!\d)%d(?!\d)" % v, x)]
+                    if len(has) == 1:
+                        w = word_of(i, v, stat, has[0], [str(int(v))] + (["5"] if stat == "mp5" else []))
+                        if w and not w.startswith("#"):
+                            words.setdefault(w, set()).add(stat)
         # a wording two stats share says nothing
         lines = sorted(((w, s.pop()) for w, s in words.items() if len(s) == 1), key=lambda x: (x[1], x[0]))
         # Wordings of what English reads as nothing, where this language would read something: they
@@ -503,6 +533,7 @@ def enchant_lines(gs, enchants):
         lines.sort(key=lambda x: (x[1], x[0]))
         # drop the wordings that make this language read an enchantment wrong, worst first, while
         # a wording reads more enchantments wrong than right
+        tried = list(lines)
         while True:
             p = parser(gs[loc], loc, lines)
             same, more, other, wrong, extra = classify(p, truth, en, names)
@@ -519,6 +550,21 @@ def enchant_lines(gs, enchants):
                 break
             worst = max(blame[ws] - good.get(ws, 0) for ws in harm)
             lines = [x for x in lines if not (x in blame and blame[x] - good.get(x, 0) == worst)]
+        # The count above blames every wording in a name read wrong, also one that reads its own part
+        # right ("+20 sanación" in "+20 sanación y +7 daño de hechizos" while the spell damage is
+        # missing). Each dropped wording gets one more try: back in if more names read as English does
+        # and none that did, or none that read nothing wrong, changes.
+        changed = True
+        while changed:
+            changed = False
+            for ws in [x for x in tried if x not in lines]:
+                p2 = parser(gs[loc], loc, lines + [ws])
+                s2, m2, o2, w2, e2 = classify(p2, truth, en, names)
+                if len(s2) > len(same) and set(same) <= set(s2) and set(w2) | set(e2) <= bad:
+                    lines = sorted(lines + [ws], key=lambda x: (x[1], x[0]))
+                    same, more, other, wrong, extra = s2, m2, o2, w2, e2
+                    bad = set(wrong) | set(extra)
+                    changed = True
         report.append("%s: %d wordings (%d read nothing); of %d enchantments English reads: %d the same, %d more "
                       "than English, %d carry other numbers here, %d wrong; %d read where English reads nothing" % (
                           loc, len(lines), sum(1 for _, s in lines if s == ""),
@@ -548,8 +594,8 @@ def main():
     load = lambda n: json.load(io.open(os.path.join(SRC, n), encoding="utf-8"))
     gs = load("globalstrings_wow_anniversary.json")
     enchants = load("enchants_wow_anniversary.json")
+    en_words, _, en_report = en_lines(gs, enchants)
     ench, truth, report = enchant_lines(gs, enchants)
-    en_words, _, en_report = en_lines(gs, enchants, truth)
     report = en_report + report
     print("\n".join(report))
     io.open(os.path.join(SRC, "enchant-report.txt"), "w", encoding="utf-8", newline="\n").write(
@@ -558,8 +604,9 @@ def main():
     b = ["-- BEGIN gen_locale_data (Tools/gen_locale_data.py writes this block - edit the generator)",
          "-- Gem and enchantment wordings per client language, \"#\" for the number. Read off Blizzard's",
          "-- SpellItemEnchantment names (TBC Anniversary 2.5.6, wago.tools, 9 Dec 2026): an enchantment",
-         "-- the English parser reads as one stat gives that stat's wording in each language. English's",
-         "-- own are written by hand (EN_WORDS): its short stat names are not the names' words.",
+         "-- the English parser reads gives each stat's wording in each language (a name with several",
+         "-- stats one per piece). English's own are written by hand (EN_WORDS): its short stat names",
+         "-- are not the names' words, and they judge the other languages too.",
          "D.ENCHANT_LINES = {"]
     b.append("  enUS = {")
     for w, s in en_words:
