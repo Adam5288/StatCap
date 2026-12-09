@@ -400,8 +400,34 @@ D.classes = {
 -- BEGIN gen_locale_data (Tools/gen_locale_data.py writes this block - edit the generator)
 -- Gem and enchantment wordings per client language, "#" for the number. Read off Blizzard's
 -- SpellItemEnchantment names (TBC Anniversary 2.5.6, wago.tools, 9 Dec 2026): an enchantment
--- the English parser reads as one stat gives that stat's wording in each language.
+-- the English parser reads as one stat gives that stat's wording in each language. English's
+-- own are written by hand (EN_WORDS): its short stat names are not the names' words.
 D.ENCHANT_LINES = {
+  enUS = {
+    { "+# Spell Hit Rating", "spellHit" },
+    { "+# Spell Hit", "spellHit" },
+    { "+# Spell Critical Strike Rating", "spellCrit" },
+    { "+# Spell Critical Rating", "spellCrit" },
+    { "+# Spell Crit Rating", "spellCrit" },
+    { "+# Spell Critical", "spellCrit" },
+    { "Spell Critical Rating +#", "spellCrit" },
+    { "+# Critical Rating", "crit" },
+    { "+# Crit Rating", "crit" },
+    { "+# Spell Haste Rating", "spellHaste" },
+    { "+# Spell Damage", "spellPower" },
+    { "+# Spell Damage and Healing", "spellPower" },
+    { "+# Healing and Spell Damage", "spellPower" },
+    { "+# Damage and Healing Spells", "spellPower" },
+    { "+# Damage Spells", "spellPower" },
+    { "+# Spell Damage vs Undead", "" },
+    { "+# Healing", "healing" },
+    { "+# Healing Spells", "healing" },
+    { "+# mana every 5 sec", "mp5" },
+    { "# mana per 5 sec", "mp5" },
+    { "+# Mana restored per 5 seconds", "mp5" },
+    { "Mana Regen # per 5 sec", "mp5" },
+    { "+# Mana Regen", "mp5" },
+  },
   deDE = {
     { "+# Blockwertung", "" },
     { "+# Beweglichkeit", "agility" },

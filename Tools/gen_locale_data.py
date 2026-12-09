@@ -20,7 +20,8 @@ Three tables, each between "-- BEGIN gen_locale_data" and "-- END gen_locale_dat
                        (TraitDefinition.SpellID by the English name it has in SpellName).
 
 The English parser is the judge: every table is checked here against what it reads in English, and
-the script stops on a disagreement. Sources (wago.tools, the products' live builds, read 9 Dec 2026):
+the script stops on a disagreement. English gem and enchantment names are the exception: the parser is
+blind to many of them, so a hand-made list (EN_WORDS) is both their table and their judge. Sources (wago.tools, the products' live builds, read 9 Dec 2026):
 CoachProbe/locale_strings/2026-12-09. Classic clients have no Italian (itIT is English there).
 """
 import csv
@@ -386,6 +387,82 @@ def classify(p, truth, en, names):
     return same, more, other, wrong, extra
 
 
+# English needs a table too. Its parser is built from the game's GlobalStrings, and the short ones do
+# not name a stat the way gem and enchantment names do: "Hit (Spell)", "Bonus Damage", "Critical
+# Strike" against "+8 Spell Hit Rating", "+12 Spell Damage", "+28 Critical Rating". Since 1.1.14 those
+# names read nothing on an English client (the hand-written English patterns step aside per stat as
+# soon as a global covers it). The parser cannot judge its own blind spot, so these wordings are
+# written by hand from the names in enchants_wow_anniversary.json, and the list is the judge: every
+# wording must occur in a name, and the parser with them must read every name as the list says, with
+# each number the parser read before kept. Stat "" = words that read nothing ("+60 Spell Damage vs
+# Undead" is not spell damage). One number for damage and healing alike is spellPower: an item with
+# the same effect is ITEM_MOD_SPELL_POWER, which StatCap counts as spellPower.
+EN_WORDS = [
+    ("+# Spell Hit Rating", "spellHit"),
+    ("+# Spell Hit", "spellHit"),
+    ("+# Spell Critical Strike Rating", "spellCrit"),
+    ("+# Spell Critical Rating", "spellCrit"),
+    ("+# Spell Crit Rating", "spellCrit"),
+    ("+# Spell Critical", "spellCrit"),
+    ("Spell Critical Rating +#", "spellCrit"),
+    ("+# Critical Rating", "crit"),
+    ("+# Crit Rating", "crit"),
+    ("+# Spell Haste Rating", "spellHaste"),
+    ("+# Spell Damage", "spellPower"),
+    ("+# Spell Damage and Healing", "spellPower"),
+    ("+# Healing and Spell Damage", "spellPower"),
+    ("+# Damage and Healing Spells", "spellPower"),
+    ("+# Damage Spells", "spellPower"),
+    ("+# Spell Damage vs Undead", ""),
+    ("+# Healing", "healing"),
+    ("+# Healing Spells", "healing"),
+    ("+# mana every 5 sec", "mp5"),
+    ("# mana per 5 sec", "mp5"),
+    ("+# Mana restored per 5 seconds", "mp5"),
+    ("Mana Regen # per 5 sec", "mp5"),
+    ("+# Mana Regen", "mp5"),
+]
+
+
+def en_words_read(name):
+    """What EN_WORDS reads in one name: the longest wording first, words read once (as ns.ReadStatLine)."""
+    low, hits = lower(name), []
+    for k, (w, stat) in enumerate(EN_WORDS):
+        for m in re.finditer(word_re(w), low):
+            hits.append((m.start(), m.end(), int(m.group(1).replace(",", "")), stat, k))
+    hits.sort(key=lambda h: (-(h[1] - h[0]), h[4]))
+    taken, out = [], {}
+    for s, e, n, stat, _ in hits:
+        if all(e <= a or b <= s for a, b in taken):
+            taken.append((s, e))
+            if stat:
+                out[stat] = out.get(stat, 0) + n
+    return out
+
+
+def en_lines(gs, enchants, truth):
+    """D.ENCHANT_LINES.enUS: EN_WORDS, checked against every English name. Stops on a disagreement."""
+    en = enchants["enUS"]
+    p = parser(gs["enUS"], "enUS", EN_WORDS)
+    lows = [lower(n) for n in en.values()]
+    unused = [w for w, _ in EN_WORDS if not any(re.search(word_re(w), x) for x in lows)]
+    bad, gained = [], []
+    for i, n in en.items():
+        before, words, got = truth[i], en_words_read(n), p(n)
+        want = dict(words)
+        want.update(before)                 # a number read before stays as it was
+        if got != want or any(k in words and words[k] != v for k, v in before.items()):
+            bad.append("  enUS %s %r: before %s, the list %s, now %s" % (i, n, before, words, got))
+        elif got != before:
+            gained.append(i)
+    report = ["enUS: %d wordings; %d of %d enchantment names read more than before, none read other "
+              "numbers" % (len(EN_WORDS), len(gained), len(en))]
+    if unused or bad:
+        print("\n".join(["  enUS wording in no name: %r" % w for w in unused] + bad))
+        raise SystemExit("the English wordings do not read the English names as the list says")
+    return list(EN_WORDS), gained, report
+
+
 def enchant_lines(gs, enchants):
     en_parse = parser(gs["enUS"], "enUS")
     en = enchants["enUS"]
@@ -472,6 +549,8 @@ def main():
     gs = load("globalstrings_wow_anniversary.json")
     enchants = load("enchants_wow_anniversary.json")
     ench, truth, report = enchant_lines(gs, enchants)
+    en_words, _, en_report = en_lines(gs, enchants, truth)
+    report = en_report + report
     print("\n".join(report))
     io.open(os.path.join(SRC, "enchant-report.txt"), "w", encoding="utf-8", newline="\n").write(
         "\n".join(report) + "\n")
@@ -479,8 +558,13 @@ def main():
     b = ["-- BEGIN gen_locale_data (Tools/gen_locale_data.py writes this block - edit the generator)",
          "-- Gem and enchantment wordings per client language, \"#\" for the number. Read off Blizzard's",
          "-- SpellItemEnchantment names (TBC Anniversary 2.5.6, wago.tools, 9 Dec 2026): an enchantment",
-         "-- the English parser reads as one stat gives that stat's wording in each language.",
+         "-- the English parser reads as one stat gives that stat's wording in each language. English's",
+         "-- own are written by hand (EN_WORDS): its short stat names are not the names' words.",
          "D.ENCHANT_LINES = {"]
+    b.append("  enUS = {")
+    for w, s in en_words:
+        b.append("    { %s, %s }," % (lua_str(w), lua_str(s)))
+    b.append("  },")
     for loc in LOCALES:
         b.append("  %s = {" % loc)
         for w, s in ench[loc][0]:

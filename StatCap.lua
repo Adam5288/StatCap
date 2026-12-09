@@ -887,7 +887,10 @@ do
   -- languages do not build from the short stat names ("+30 au score de toucher", "적중도 +30").
   -- D.ENCHANT_LINES has them per language, read off Blizzard's enchantment names by
   -- Tools/gen_locale_data.py. A wording the patterns above already read is not added again.
+  -- English has a list too: its short names ("Hit (Spell)", "Bonus Damage") are not the gem
+  -- names' words ("+8 Spell Hit Rating", "+12 Spell Damage").
   local loc = rawget(_G, "GetLocale") and GetLocale()
+  if loc == "enGB" then loc = "enUS" end
   for _, t in ipairs(D and D.ENCHANT_LINES and D.ENCHANT_LINES[loc or ""] or {}) do
     local sample = ns.lower(t[1]):gsub("#", "7")
     local read = ns.ReadStatLine(sample, PARSE_LOCALE, {})
