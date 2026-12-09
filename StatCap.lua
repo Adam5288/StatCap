@@ -1348,9 +1348,10 @@ local function CalibLog(link, equipLoc, r, role, weights, s)
 end
 
 local function evalItem(link)
-  if FOREVER then return ns.ForeverEvalItem and ns.ForeverEvalItem(link) or nil end   -- see the FOREVER path
+  -- Forever and Era judge with the same engine (the FOREVER path): Vanilla item budgets on
+  -- the spec's stat list. Era's refresh hands it Era's list in ns.fvSd (1.3.0).
+  if FOREVER or ns.ERA then return ns.ForeverEvalItem and ns.ForeverEvalItem(link) or nil end
   if MISTS then return nil end     -- Mists: caps and priority first, item verdicts later
-  if ns.ERA then return nil end    -- Era: the same
   if RETAIL then return retailEvalItem(link) end
   if not curCtx.role or type(GetItemInfoInstant) ~= "function" then return nil end
   local equipLoc = select(4, GetItemInfoInstant(link))   -- instant: works even uncached
@@ -1534,7 +1535,7 @@ end
 -- Upgrade % for a bag item vs equipped (nil if not an upgrade); cached per link
 local function bagUpgradePct(link)
   if not link or not StatCapDB.bagBadge then return nil end
-  if not curCtx.role and not RETAIL then return nil end
+  if not curCtx.role and not RETAIL and not ns.ERA then return nil end
   local c = bagCache[link]
   if c == nil then
     local r = evalItem(link)
@@ -2981,6 +2982,8 @@ local FOREVER_CRIT_PER_SKILL = 0.04
 -- is Forever's own where its launch guides agree on a level-60 order (D.forever.specs), and
 -- Era's (Wowhead Classic) as a stand-in for every other tree; the panel says which it is.
 -- Everything lives on ns: this file sits at Lua's limit of 200 locals per chunk.
+-- The item verdicts (ForeverItemStats/ItemScore/CharTotal/EvalItem) also judge on Classic
+-- Era since 1.3.0: the same Vanilla items and tooltips, with Era's list set by its refresh.
 do
   local function isSecretValue(v) return issecretvalue ~= nil and issecretvalue(v) and true or false end
   -- The points spent in each of the three trees, the way Forever's own talent window shows them
@@ -4133,7 +4136,7 @@ UI.RefreshEra = function()
   local class, specName, sd = ns.EraPick()
   curCtx.role = nil
   curCtx.weights = {}
-  curCtx.retailSd = false         -- no item verdicts on Era yet
+  curCtx.retailSd = false
   wipe(bagCache)
   UI.gemBtn:Hide(); UI.enchBtn:Hide(); UI.ctxBtn:Hide(); UI.row2:Hide()
   UI.radar:Hide()
@@ -4143,6 +4146,13 @@ UI.RefreshEra = function()
   -- wants: the caps still hold there, the Era stat lists do not.
   local sodId = (Enum and Enum.SeasonID and Enum.SeasonID.SeasonOfDiscovery) or 2
   local sod = C_Seasons ~= nil and safe(C_Seasons.GetActiveSeason) == sodId
+
+  -- The item verdicts (tooltip line, bag badges) run on Forever's engine, which judges with
+  -- this list. Only your own class's list, as on Forever: MANUAL browsing another class
+  -- changes the panel, never what your bags say. None on Season of Discovery, where the
+  -- panel shows no list either.
+  local _, ownClass = UnitClass("player")
+  ns.fvSd = (not sod and class == ownClass) and sd or nil
 
   local level = UnitLevel("player") or 1
   local cc = (RAID_CLASS_COLORS and class and RAID_CLASS_COLORS[class]) or { r = 1, g = 1, b = 1 }
@@ -6177,8 +6187,8 @@ local function DumpPanel()
                           pick = (pc or "?") .. " / " .. (ps or "none"), detected = detected },
               verdicts = scores, character = total and { total = total, gear = gearPart, own = ownPart } or nil }
   end
-  if not FOREVER and not MISTS and not ns.ERA then
-    -- Retail and TBC (1.3.0): the verdict on everything carried, and the whole character
+  if not FOREVER and not MISTS then
+    -- Retail, TBC and Era (1.3.0): the verdict on everything carried, and the whole character
     -- its percent is a share of - so one dump on real gear shows whether the steps sit right.
     local getLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
     local getSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
@@ -6195,7 +6205,14 @@ local function DumpPanel()
       end
     end
     local total
-    if RETAIL then
+    if ns.ERA then
+      -- Forever's engine: the total split into worn gear and own stats, and the list it judged by
+      local t, gearPart, ownPart
+      if ns.fvSd then t, gearPart, ownPart = ns.ForeverCharTotal(ns.fvSd) end
+      local pc, ps = ns.EraPick()
+      total = { total = t, gear = gearPart, own = ownPart, pick = (pc or "?") .. " / " .. (ps or "none"),
+                judging = ns.fvSd and "yes" or "no (no list of your own class, or Season of Discovery)" }
+    elseif RETAIL then
       local sd = retailSpecSD()
       total = sd and Whole.retail(sd)
     elseif curCtx.role then
