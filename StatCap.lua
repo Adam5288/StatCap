@@ -2885,7 +2885,9 @@ local function ForeverEquippedSkills(have)
   if class == "DRUID" and have[ns.FOREVER_FERAL_ID] and (safe(GetShapeshiftForm) or 0) ~= 0 then
     return { ns.FOREVER_FERAL_ID }, { [ns.FOREVER_FERAL_ID] = true }
   end
-  local order = (class == "HUNTER") and { 18, 16, 17 } or { 16, 17, 18 }
+  -- A hybrid hunter (Survival on Forever) fights in melee first: its melee weapon leads.
+  local hybrid = ns.fvSd and ns.fvSd.attack == "hybrid"
+  local order = (class == "HUNTER" and not hybrid) and { 18, 16, 17 } or { 16, 17, 18 }
   for _, slot in ipairs(order) do
     local id
     local itemID = GetInventoryItemID("player", slot)
@@ -3261,11 +3263,16 @@ do
     for name, v in pairs(s) do
       if BUDGET[name] then score = score + v * BUDGET[name] * (w[name] or 0.1) end
     end
-    -- weapon damage counts for the hands the spec fights with
+    -- weapon damage counts for the hands the spec fights with. A hybrid (Forever's Survival,
+    -- played in melee with the bow beside it) counts both: the melee weapon in full, the bow
+    -- at half - it still shoots, but most of the damage is swung.
     local loc = equipLoc or select(4, GetItemInfoInstant(link))
-    local melee = sd.attack == "melee" and MELEE_WEAPONS[loc]
-    local ranged = sd.attack == "ranged" and RANGED_WEAPONS[loc]
-    if s.dps and (melee or ranged) then score = score + s.dps * DPS_BUDGET * (offhand and 0.5 or 1) end
+    local hybrid = sd.attack == "hybrid"
+    local melee = (sd.attack == "melee" or hybrid) and MELEE_WEAPONS[loc]
+    local ranged = (sd.attack == "ranged" or hybrid) and RANGED_WEAPONS[loc]
+    if s.dps and (melee or ranged) then
+      score = score + s.dps * DPS_BUDGET * (offhand and 0.5 or 1) * ((hybrid and ranged) and 0.5 or 1)
+    end
     return score
   end
 
@@ -3522,7 +3529,8 @@ local function RefreshForever()
       end
       return m
     end
-    local ranged = class == "HUNTER"
+    -- a hybrid hunter's crit, attack power, haste and hit are read in melee, where most of its damage is
+    local ranged = class == "HUNTER" and not (sd and sd.attack == "hybrid")
     local VALUE = {
       Strength = function() return big(unitStat(1)) end,
       Agility = function() return big(unitStat(2)) end,
@@ -3588,7 +3596,7 @@ local function RefreshForever()
   local aTarget = vsBoss and "a raid boss" or ("a level " .. level .. " target")   -- in a sentence
   local hitRows = {}
   local function hitRow(label, cur, cap)
-    if cur and cap then hitRows[#hitRows + 1] = { label = label .. " vs " .. versus, cur = cur, cap = cap } end
+    if cur and cap then hitRows[#hitRows + 1] = { label = label .. " vs " .. versus, kind = label:lower(), cur = cur, cap = cap } end
   end
   -- Once your tree is known (your own class, AUTO or MANUAL), the bars follow it: the caps
   -- that tree plays against and nothing else. A healer has no hit cap at all. Before the
@@ -3600,7 +3608,8 @@ local function RefreshForever()
   if own then
     if attack == "spell" then hitRow("Spell hit", hitSpell, target.spell)
     elseif attack == "ranged" then hitRow("Ranged hit", hitRanged, target.melee)
-    elseif attack == "melee" then hitRow("Melee hit", hitMelee, target.melee) end
+    elseif attack == "melee" then hitRow("Melee hit", hitMelee, target.melee)
+    elseif attack == "hybrid" then hitRow("Melee hit", hitMelee, target.melee); hitRow("Ranged hit", hitRanged, target.melee) end
   elseif SPELL_ONLY[class] then hitRow("Spell hit", hitSpell, target.spell)
   elseif class == "HUNTER" then hitRow("Ranged hit", hitRanged, target.melee)
   elseif HYBRID[class] then hitRow("Melee hit", hitMelee, target.melee); hitRow("Spell hit", hitSpell, target.spell)
@@ -3672,6 +3681,12 @@ local function RefreshForever()
   -- worth a sentence once there is some on the gear or the boss number applies.
   local top = weapons[1]
   local mainHit = hitRows[1]
+  -- a hybrid has two hit bars: NOW speaks of the one with most to go, and names it
+  if attack == "hybrid" then
+    for _, h in ipairs(hitRows) do
+      if h.cap - h.cur > mainHit.cap - mainHit.cur then mainHit = h end
+    end
+  end
   local now
   local topCost = (top and top.equipped) and critCost(top) or 0
   if topCost > 0 and top.id == ns.FOREVER_FERAL_ID then
@@ -3681,8 +3696,8 @@ local function RefreshForever()
     now = string.format("%s is %d of %d - that is costing you %s crit with it. It only rises while you " ..
       "fight with that weapon.", top.name, top.rank, top.max, costText(topCost))
   elseif mainHit and mainHit.cur < mainHit.cap and (vsBoss or mainHit.cur > 0) then
-    now = string.format("You have %.1f%% of the %.1f%% hit it takes to never miss %s - %.1f%% to go.",
-      mainHit.cur, mainHit.cap, aTarget, mainHit.cap - mainHit.cur)
+    now = string.format("You have %.1f%% of the %.1f%% %s it takes to never miss %s - %.1f%% to go.",
+      mainHit.cur, mainHit.cap, attack == "hybrid" and mainHit.kind or "hit", aTarget, mainHit.cap - mainHit.cur)
   elseif mainHit and mainHit.cur >= mainHit.cap then
     now = "You never miss " .. aTarget .. " any more. More hit does nothing - put the budget elsewhere."
   elseif healer then
@@ -3736,7 +3751,7 @@ local function RefreshForever()
         or ((sd.source and (sd.source .. " ") or "") .. "Forever's launch guides have no settled order " ..
           "for this tree yet, so the Classic order stands in for now.")) ..
       " The list above and the upgrade line on item tooltips follow that order" ..
-      ((sd.attack == "melee" or sd.attack == "ranged") and " - with weapon damage first for melee and " ..
+      ((sd.attack == "melee" or sd.attack == "ranged" or sd.attack == "hybrid") and " - with weapon damage first for melee and " ..
         "hunters, as Forever's guides put it" or "") .. "." .. uncounted)
       or "STAT LIST. Spend a talent point and StatCap reads your tree from it - or pick one with the " ..
       "buttons above. Upgrade lines on item tooltips follow the list of your tree.",

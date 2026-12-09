@@ -107,6 +107,9 @@ def source_for(e):
 def note_for(e):
     """The note an own list ships with: its order, then what the guides say about it."""
     return e["notes"] + (REVISED if "read" in e else UNTESTED)
+# What a tree fights with. "hybrid" (Forever's Survival): melee and ranged both - two hit bars,
+# both weapons' damage counts, the melee weapon in full and the bow at half.
+ATTACKS = {"melee", "ranged", "spell", "hybrid"}
 HIT = "Hit first, up to the cap on the hit bar"
 SPELL_HIT = "Spell hit first, up to the cap on the hit bar"
 
@@ -173,7 +176,10 @@ SPECS = {
             "stats": ["Hit", "Crit", "Agility", "Attack Power"], "read": "9 Dec 2026",
             "notes": HIT + ", then crit, then agility, then attack power: two of the three guides place crit above "
                      "agility, the third gives crit no place. The guides place strength and intellect differently, so "
-                     "neither is ranked here.",
+                     "neither is ranked here. The guides play the tree in melee with the bow beside it, so both hit "
+                     "bars show and both weapons count.",
+            # Forever's guides fight Survival in melee (Icy Veins: "melee dps"); Era keeps "ranged".
+            "attack": "hybrid",
         },
     },
     "ROGUE": {
@@ -316,6 +322,11 @@ def spec_lines():
                 raise SystemExit("%s %s: %d rows, or one twice" % (cls, name, len(stats)))
             out.append("    %s = {" % lua_key(name))
             out.append("      stats = { %s }," % ", ".join(lua_str(st) for st in stats))
+            # attack: only where Forever plays a tree differently from Era (ForeverSpec lays it over Era's)
+            if "attack" in e:
+                if e["attack"] not in ATTACKS:
+                    raise SystemExit("%s %s: attack %r is not one of %s" % (cls, name, e["attack"], sorted(ATTACKS)))
+                out.append("      attack = %s," % lua_str(e["attack"]))
             out.append("      notes = %s," % lua_str(note_for(e)))
             out.append("      source = %s," % lua_str(source_for(e)))
             out.append("    },")
