@@ -518,9 +518,9 @@ F.talentTree = {
 F.specs = {
   WARRIOR = {
     Arms = {
-      stats = { "Hit", "Expertise", "Crit", "Strength", "Agility", "Haste", "Attack Power" },
-      notes = "Hit first, up to the cap on the hit bar, then expertise and crit - the guides differ on which of the two leads - then strength. Agility and haste follow, and the guides differ on which of those two leads as well. Attack power closes the list; one guide ranks it. The guides themselves call this order untested at level 60.",
-      source = "Stat priority: Forever's launch guides, read 5 Nov 2026.",
+      stats = { "Hit", "Expertise", "Crit", "Strength", "Haste", "Agility", "Attack Power" },
+      notes = "Hit first, up to the cap on the hit bar, then expertise and crit - the guides differ on which of the two leads, and one gives expertise no place - then strength. Haste and agility follow; two of the three guides that rank both put haste first. Attack power closes the list; one guide ranks it. The guides still revise this order as raid gear comes in.",
+      source = "Stat priority: Forever's guides, read 9 Dec 2026.",
     },
     Fury = {
       stats = { "Hit", "Expertise", "Crit", "Haste", "Strength", "Agility" },
@@ -537,26 +537,26 @@ F.specs = {
     },
     Protection = {
       stats = { "Stamina", "Defense", "Spell Damage", "Hit", "Armor", "Intellect", "Strength" },
-      notes = "Stamina, Defense and spell damage sit at or near the top of every launch guide, though not in the same order. Hit and armor follow where a guide ranks them; intellect and strength close the list, and the guides differ on which of the two is worth more. The guides themselves call this order untested at level 60.",
-      source = "Stat priority: Forever's launch guides, read 5 Nov 2026.",
+      notes = "Stamina, Defense and spell damage sit at or near the top of every launch guide, though not in the same order. Hit and armor follow where a guide ranks them; intellect and strength close the list, and the guides differ on which of the two is worth more. The guides still revise this order as raid gear comes in.",
+      source = "Stat priority: Forever's guides, read 9 Dec 2026.",
     },
     Retribution = { source = "Stat priority: the WoW Classic order." },
   },
   HUNTER = {
     ["Beast Mastery"] = {
       stats = { "Hit", "Crit", "Agility", "Intellect", "Attack Power" },
-      notes = "Hit first, up to the cap on the hit bar, then crit, then agility: two of the three guides place crit above agility, the third gives crit no place. Intellect ranks above attack power. The guides themselves call this order untested at level 60.",
-      source = "Stat priority: Forever's launch guides, read 5 Nov 2026.",
+      notes = "Hit first, up to the cap on the hit bar, then crit, then agility: two of the three guides place crit above agility, the third gives crit no place. Intellect ranks above attack power. The guides still revise this order as raid gear comes in.",
+      source = "Stat priority: Forever's guides, read 9 Dec 2026.",
     },
     Marksmanship = {
       stats = { "Hit", "Crit", "Agility", "Intellect", "Attack Power" },
-      notes = "Hit first, up to the cap on the hit bar, then crit, then agility: two of the three guides place crit above agility, the third gives crit no place. Intellect ranks above attack power. The guides themselves call this order untested at level 60.",
-      source = "Stat priority: Forever's launch guides, read 5 Nov 2026.",
+      notes = "Hit first, up to the cap on the hit bar, then crit, then agility: two of the three guides place crit above agility, the third gives crit no place. Intellect ranks above attack power. The guides still revise this order as raid gear comes in.",
+      source = "Stat priority: Forever's guides, read 9 Dec 2026.",
     },
     Survival = {
       stats = { "Hit", "Crit", "Agility", "Attack Power" },
-      notes = "Hit first, up to the cap on the hit bar, then crit, then agility, then attack power: two of the three guides place crit above agility, the third gives crit no place. The guides place strength and intellect differently, so neither is ranked here. The guides themselves call this order untested at level 60.",
-      source = "Stat priority: Forever's launch guides, read 5 Nov 2026.",
+      notes = "Hit first, up to the cap on the hit bar, then crit, then agility, then attack power: two of the three guides place crit above agility, the third gives crit no place. The guides place strength and intellect differently, so neither is ranked here. The guides still revise this order as raid gear comes in.",
+      source = "Stat priority: Forever's guides, read 9 Dec 2026.",
     },
   },
   ROGUE = {
@@ -584,8 +584,8 @@ F.specs = {
     },
     Shadow = {
       stats = { "Spell Hit", "Spell Damage", "Spell Crit", "Intellect", "Spirit" },
-      notes = "Spell hit first, up to the cap on the hit bar, then spell damage, then crit - one guide swaps those two - then intellect, then spirit. The guides themselves call this order untested at level 60.",
-      source = "Stat priority: Forever's launch guides, read 5 Nov 2026.",
+      notes = "Spell hit first, up to the cap on the hit bar, then spell damage, then crit - one guide swaps those two - then intellect, then spirit. The guides still revise this order as raid gear comes in.",
+      source = "Stat priority: Forever's guides, read 9 Dec 2026.",
     },
     Holy = { source = "Stat priority: the WoW Classic order." },
   },
@@ -602,37 +602,37 @@ F.specs = {
     },
     Restoration = {
       stats = { "Healing Power", "Spell Crit", "Intellect", "Spirit", "MP5" },
-      notes = "Healing power first, then crit, then intellect, then spirit, then MP5. The guides themselves call this order untested at level 60.",
-      source = "Stat priority: Forever's launch guides, read 5 Nov 2026.",
+      notes = "Healing power first, then crit, then intellect, then spirit, then MP5; one guide swaps the last two. The guides still revise this order as raid gear comes in.",
+      source = "Stat priority: Forever's guides, read 9 Dec 2026.",
     },
   },
   MAGE = {
     Arcane = {
       stats = { "Spell Hit", "Spell Damage", "Spell Crit", "Spell Haste", "Intellect", "Spirit" },
-      notes = "Spell hit first, up to the cap on the hit bar, then spell damage, then crit. Two of the three guides rank haste above intellect; spirit comes last. The guides themselves call this order untested at level 60.",
-      source = "Stat priority: Forever's launch guides, read 5 Nov 2026.",
+      notes = "Spell hit first, up to the cap on the hit bar, then spell damage, then crit. Two of the three guides rank haste above intellect; spirit comes last. The guides still revise this order as raid gear comes in.",
+      source = "Stat priority: Forever's guides, read 9 Dec 2026.",
     },
     Fire = {
       stats = { "Spell Hit", "Spell Damage", "Spell Crit", "Spell Haste", "Intellect", "Spirit" },
-      notes = "Spell hit first, up to the cap on the hit bar, then spell damage, then crit. Two of the three guides rank haste above intellect; spirit comes last. The guides themselves call this order untested at level 60.",
-      source = "Stat priority: Forever's launch guides, read 5 Nov 2026.",
+      notes = "Spell hit first, up to the cap on the hit bar, then spell damage, then crit. Two of the three guides rank haste above intellect; spirit comes last. The guides still revise this order as raid gear comes in.",
+      source = "Stat priority: Forever's guides, read 9 Dec 2026.",
     },
     Frost = {
-      stats = { "Spell Hit", "Spell Damage", "Spell Crit", "Intellect", "Spirit" },
-      notes = "Spell hit first, up to the cap on the hit bar, then spell damage, then crit - one guide swaps those two - then intellect, then spirit. The guides themselves call this order untested at level 60.",
-      source = "Stat priority: Forever's launch guides, read 5 Nov 2026.",
+      stats = { "Spell Hit", "Spell Damage", "Spell Crit", "Spell Haste", "Intellect", "Spirit" },
+      notes = "Spell hit first, up to the cap on the hit bar, then spell damage, then crit - one guide swaps those two - then haste, intellect and spirit. Two guides rank haste, one of them above crit. The guides still revise this order as raid gear comes in.",
+      source = "Stat priority: Forever's guides, read 9 Dec 2026.",
     },
   },
   WARLOCK = {
     Demonology = {
       stats = { "Spell Damage", "Spell Hit", "Spell Crit", "Spell Haste", "Spell Piercing", "Intellect", "Spirit" },
-      notes = "Spell damage first, then spell hit, then crit, then haste, then spell piercing, intellect and spirit. One guide puts hit ahead of spell damage until the hit bar is full. The guides themselves call this order untested at level 60.",
-      source = "Stat priority: Forever's launch guides, read 5 Nov 2026.",
+      notes = "Spell damage first, then spell hit, then crit, then haste, then spell piercing, intellect and spirit. Two of the guides put hit ahead of spell damage until the hit bar is full. The guides still revise this order as raid gear comes in.",
+      source = "Stat priority: Forever's guides, read 9 Dec 2026.",
     },
     Destruction = {
-      stats = { "Spell Damage", "Spell Crit", "Spell Hit", "Spell Haste", "Spell Piercing", "Intellect", "Spirit" },
-      notes = "Spell damage first, then crit, then spell hit, then haste, then spell piercing, intellect and spirit. One guide puts hit first and haste ahead of crit. The guides themselves call this order untested at level 60.",
-      source = "Stat priority: Forever's launch guides, read 5 Nov 2026.",
+      stats = { "Spell Damage", "Spell Hit", "Spell Crit", "Spell Haste", "Spell Piercing", "Intellect", "Spirit" },
+      notes = "Spell damage first, then spell hit, then crit, then haste, then spell piercing, intellect and spirit. Two guides put hit first, two put haste ahead of crit, and one ranks crit above hit. The guides still revise this order as raid gear comes in.",
+      source = "Stat priority: Forever's guides, read 9 Dec 2026.",
     },
     Affliction = { source = "Stat priority: the WoW Classic order." },
   },
