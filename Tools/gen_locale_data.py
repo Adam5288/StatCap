@@ -466,6 +466,12 @@ def en_lines(gs, enchants):
     return list(EN_WORDS), gained, report
 
 
+def specific(w, stat):
+    """A piece's wording may start with its number when its other words pin it down: a mana line
+    that keeps its "5" ("# маны каждые 5 секунд"). Any other "# ..." would read a number anywhere."""
+    return stat == "mp5" and re.search(r"(?<!\d)5(?!\d)", w) is not None
+
+
 # what joins the parts of one enchantment name, in the nine languages ("/", "und", "и", "和", ...), and
 # the space before a loose sign ("+4 sanación + 2 daño con hechizos")
 JOINS = re.compile(r"\s*(?:/|,|，|、|&|和|及|\s(?:and|und|et|y|e|и)\s|\s(?=\+\s\d))\s*")
@@ -546,12 +552,16 @@ def enchant_lines(gs, enchants):
                         has = [x for x in has if not re.search(r"(?<!\d)%d(?!\d)" % t["mp5"], x)]
                     if len(has) == 1:
                         w = word_of(i, v, stat, has[0], [str(int(v))] + (["5"] if stat == "mp5" else []))
-                        if w and not w.startswith("#"):
+                        if w and (not w.startswith("#") or specific(w, stat)):
                             words.setdefault(w, set()).add(stat)
         # 5 mana per 5 seconds: the value is the 5 standing where this language's other mana wordings
-        # have their number, a leading "+" aside ("5 de maná cada 5 s" is "+# de maná cada 5 s" without
-        # the sign, so "# de maná cada 5 s")
-        shape = lambda x: re.sub(r"\s+", " ", x.replace("+", "")).strip()
+        # have their number - the same words before it and the same word after it, a leading "+" aside
+        # ("5 de maná cada 5 s" is "+# de maná cada 5 s" without the sign; "5 ед. маны каждые 5 сек." is
+        # "# ед. маны каждые 5 секунд" with the seconds shortened)
+        def shape(x):
+            x = re.sub(r"\s+", " ", x.replace("+", "")).strip()
+            head, _, tail = x.partition("#")
+            return head.strip(), (tail.split() or [""])[0]
         mana = {shape(x) for x, st in words.items() if st == {"mp5"}}
         for ln in fives:
             for m in re.finditer(r"(?<!\d)5(?!\d)", ln):
@@ -573,7 +583,7 @@ def enchant_lines(gs, enchants):
             if len(left) == 1 and len(rest) == 1:
                 stat, v = next(iter(left.items()))
                 w = word_of(i, v, stat, rest[0], [str(int(v))] + (["5"] if stat == "mp5" else []))
-                if w and not w.startswith("#"):
+                if w and (not w.startswith("#") or specific(w, stat)):
                     words.setdefault(w, set()).add(stat)
         # a wording two stats share says nothing
         lines = sorted(((w, s.pop()) for w, s in words.items() if len(s) == 1), key=lambda x: (x[1], x[0]))
