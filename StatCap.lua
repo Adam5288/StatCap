@@ -1351,7 +1351,7 @@ local function evalItem(link)
   -- Forever and Era judge with the same engine (the FOREVER path): Vanilla item budgets on
   -- the spec's stat list. Era's refresh hands it Era's list in ns.fvSd (1.3.0).
   if FOREVER or ns.ERA then return ns.ForeverEvalItem and ns.ForeverEvalItem(link) or nil end
-  if MISTS then return nil end     -- Mists: caps and priority first, item verdicts later
+  if MISTS then return Whole.mistsEval(link) end   -- see the MISTS path (1.3.0)
   if RETAIL then return retailEvalItem(link) end
   if not curCtx.role or type(GetItemInfoInstant) ~= "function" then return nil end
   local equipLoc = select(4, GetItemInfoInstant(link))   -- instant: works even uncached
@@ -1535,7 +1535,7 @@ end
 -- Upgrade % for a bag item vs equipped (nil if not an upgrade); cached per link
 local function bagUpgradePct(link)
   if not link or not StatCapDB.bagBadge then return nil end
-  if not curCtx.role and not RETAIL and not ns.ERA then return nil end
+  if not curCtx.role and not RETAIL and not ns.ERA and not MISTS then return nil end
   local c = bagCache[link]
   if c == nil then
     local r = evalItem(link)
@@ -3788,12 +3788,316 @@ UI.MISTS_BASE = {
   BaseEnemyParryChance   = { [0] = 3.0, [1] = 4.5, [2] = 6.0, [3] = 7.5 },
 }
 
+-- The base chance the game's sheet starts from, its own table when loaded, else the copy.
+UI.MistsBase = function(key, offset)
+  local util = rawget(_G, "PaperDollFrameUtil")
+  local t = type(util) == "table" and type(util.Constants) == "table" and util.Constants[key]
+  return (type(t) == "table" and tonumber(t[offset])) or UI.MISTS_BASE[key][offset]
+end
+
+-- Rating per 1%: the character's own ratio whenever there is rating to read it from,
+-- else the level-cap number the data file carries (it is stated in the guides).
+UI.MistsPerPct = function(cr)
+  local r, b = desecret(safe(GetCombatRating, cr)), desecret(safe(GetCombatRatingBonus, cr))
+  if r and b and r > 0 and b > 0 then return r / b end
+  local roster = ns.SpecData()
+  local maxLevel = safe(GetMaxPlayerLevel) or 90
+  if (UnitLevel("player") or 1) >= maxLevel and roster and roster.RATING_PER_PCT then return roster.RATING_PER_PCT end
+  return nil
+end
+
+-- Where the character stands against its caps: one reading for the panel's bars and the
+-- item verdicts, so the two can never disagree. What the spec attacks with decides which
+-- caps it has: melee and ranged need hit and expertise, casters spell hit, healers nothing.
+-- A tank faces the boss, so parry counts for it; a damage dealer stands behind.
+UI.MistsCaps = function(sd)
+  local level = UnitLevel("player") or 1
+  local maxLevel = safe(GetMaxPlayerLevel) or 90
+  local c = { level = level, maxLevel = maxLevel, vsBoss = level >= maxLevel - 5 }
+  c.off = c.vsBoss and 3 or 0
+  c.attack = sd and sd.attack
+  c.tank = sd and sd.role == "TANK"
+  c.reads = c.attack or ((sd and sd.primary == "Intellect") and "spell") or "melee"
+  c.hitCR = (c.attack == "ranged" and CR_HIT_RANGED) or (c.attack == "spell" and CR_HIT_SPELL) or CR_HIT_MELEE
+  local function sum(a, b)
+    a, b = desecret(a), desecret(b)
+    if a == nil and b == nil then return nil end
+    return num(a) + num(b)
+  end
+  local e1, _, e3 = safe(rawget(_G, "GetExpertisePercent") or GetExpertise)
+  c.exp = desecret(c.reads == "ranged" and e3 or e1)
+  if c.reads == "spell" then c.hit = sum(safe(GetCombatRatingBonus, CR_HIT_SPELL), safe(GetSpellHitModifier))
+  else c.hit = sum(safe(GetCombatRatingBonus, c.hitCR), safe(GetHitModifier)) end
+  -- A caster's expertise counts toward spell hit in combat, but the character sheet
+  -- leaves it out of the spell hit it shows. Players measured it on Mists Classic
+  -- (Blizzard forums, "Expertise doesn't increase spell hit for casters") and every
+  -- caster guide caps hit and expertise together at 15%. So it is added here.
+  if c.attack == "spell" and c.hit and c.exp then c.hit = c.hit + c.exp end
+  return c
+end
+
+------------------------------------------------------------------------
+-- Mists item verdicts (1.3.0). The measure every client uses: an item's gain as a share of
+-- the whole character (all it wears plus its own base stats), the steps in ns.FV, the off
+-- hand's weapon DPS at half. Built like Forever's engine - the spec's stat list sets the
+-- weights, its first stat in full and each step down 0.15 less (never under 0.25), a stat
+-- the list leaves out 0.1 - with what Mists adds:
+--  * ratings - hit, expertise, crit, haste, mastery, dodge, parry - read off GetItemStats.
+--    One point of rating costs an item what one point of a primary costs; stamina comes at
+--    one and a half to the point, so a point of it counts two thirds. Spell power counts as
+--    intellect, and a weapon's DPS as seven points of the primary (fourteen attack power).
+--  * hit and expertise are worth their place on the list up to the cap the panel shows and
+--    next to nothing past it - a twentieth, as on TBC; a fifth for a dual-wielder, whose
+--    white swings keep missing longer. Counted in rating from the character's own distance
+--    to the cap, so the item taken off is part of the sum: losing the hit that kept you
+--    capped costs. A caster's expertise, and Spirit where the spec turns it into hit, fill
+--    the spell hit cap with it.
+--  * no ranged slot: a bow, gun or crossbow is a two-hander in the main hand, a wand a
+--    one-hander there (retailTwoHander). Titan's Grip as on retail.
+--  * reforging, gems and enchants are not read: both sides are judged on the item's own
+--    stats, which a reforge can move either way. The distance to the cap is the sheet's,
+--    so they are in that.
+-- Verdicts judge the specialization you play, not the one MANUAL browses (as on retail).
+-- No Mists client was at hand when this was built (9 Dec 2026): every number here is
+-- checked by mock tests only (CoachProbe/test_mists.py).
+------------------------------------------------------------------------
+Whole.MISTS_KEYS = {
+  ITEM_MOD_STRENGTH_SHORT = "Strength", ITEM_MOD_AGILITY_SHORT = "Agility",
+  ITEM_MOD_STAMINA_SHORT = "Stamina", ITEM_MOD_INTELLECT_SHORT = "Intellect",
+  ITEM_MOD_SPIRIT_SHORT = "Spirit",
+  ITEM_MOD_HIT_RATING_SHORT = "Hit", ITEM_MOD_HIT_SPELL_RATING_SHORT = "Hit",
+  ITEM_MOD_HIT_MELEE_RATING_SHORT = "Hit", ITEM_MOD_HIT_RANGED_RATING_SHORT = "Hit",
+  ITEM_MOD_EXPERTISE_RATING_SHORT = "Expertise",
+  ITEM_MOD_CRIT_RATING_SHORT = "Crit", ITEM_MOD_CRIT_SPELL_RATING_SHORT = "Crit",
+  ITEM_MOD_CRIT_MELEE_RATING_SHORT = "Crit", ITEM_MOD_CRIT_RANGED_RATING_SHORT = "Crit",
+  ITEM_MOD_HASTE_RATING_SHORT = "Haste", ITEM_MOD_MASTERY_RATING_SHORT = "Mastery",
+  ITEM_MOD_DODGE_RATING_SHORT = "Dodge", ITEM_MOD_PARRY_RATING_SHORT = "Parry",
+  ITEM_MOD_SPELL_POWER_SHORT = "Spell Power",
+}
+Whole.MISTS_BUDGET = { Stamina = 2 / 3 }    -- every other stat: one point is one point
+Whole.MISTS_DPS = 7                           -- one weapon DPS = 14 attack power = 7 primary
+Whole.MISTS_PRIMARY = { "Strength", "Agility", "Stamina", "Intellect", "Spirit" }   -- UnitStat's order
+
+-- Everything one item gives: { [stat name] = amount, dps = n }
+function Whole.mistsStats(link)
+  local out = {}
+  local stats = safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
+  if type(stats) == "table" then
+    for key, v in pairs(stats) do
+      v = tonumber(desecret(v))
+      local name = Whole.MISTS_KEYS[key]
+      if v and name then out[name] = (out[name] or 0) + v
+      elseif v and key == "ITEM_MOD_DAMAGE_PER_SECOND_SHORT" then out.dps = v end
+    end
+  end
+  if not out.dps then out.dps = getWeaponDPS(link) end
+  return out
+end
+
+-- The spec you play, its weights and where it stands against its caps; nil without a spec.
+-- A cap is a bucket: the stats that fill it, the weight they have below it, what is left of
+-- that weight past it, and the rating still missing (negative: rating past the cap; nil: the
+-- rating per percent is not known, and the stats count at their weight).
+function Whole.mistsCtx()
+  local roster = ns.SpecData()
+  local _, class = UnitClass("player")
+  local rc = roster and roster.classes and roster.classes[class]
+  local idx = safe(GetSpecialization)
+  local sid, sname
+  if idx then sid, sname = safe(GetSpecializationInfo, idx) end
+  local key = RetailSpecKey(sid, sname)
+  local sd = rc and key and rc.specs and rc.specs[key]
+  if not sd or not sd.stats or #sd.stats == 0 then return nil end
+  local w = {}
+  for i, st in ipairs(sd.stats) do w[st] = math.max(0.25, 1 - (i - 1) * 0.15) end
+  local ctx = { sd = sd, class = class, spec = key, w = w, buckets = {}, capped = {} }
+  local attack = sd.attack
+  if attack then
+    local caps = UI.MistsCaps(sd)
+    local function bucket(stats, weight, cur, cap, cr, over)
+      local per = cur and UI.MistsPerPct(cr)
+      local b = { stats = stats, w = weight or 0.1, over = over, cap = cap, cur = cur,
+                  head = per and (cap - cur) * per or nil }
+      for _, st in ipairs(stats) do ctx.capped[st] = b end
+      ctx.buckets[#ctx.buckets + 1] = b
+    end
+    if attack == "spell" then
+      local st = { "Hit", "Expertise" }
+      if sd.spiritIsHit then st[3] = "Spirit" end
+      bucket(st, w.Hit, caps.hit, UI.MistsBase("BaseMissChanceSpell", caps.off), CR_HIT_SPELL, 0.05)
+    else
+      local oh = GetInventoryItemLink("player", 17)
+      local ohLoc = oh and select(4, GetItemInfoInstant(oh))
+      local dw = attack == "melee" and (ohLoc == "INVTYPE_WEAPON" or ohLoc == "INVTYPE_WEAPONOFFHAND"
+        or ohLoc == "INVTYPE_2HWEAPON")
+      bucket({ "Hit" }, w.Hit, caps.hit, UI.MistsBase("BaseMissChancePhysical", caps.off), caps.hitCR,
+        dw and 0.2 or 0.05)
+      local cap = UI.MistsBase("BaseEnemyDodgeChance", caps.off)
+      if caps.tank then cap = cap + UI.MistsBase("BaseEnemyParryChance", caps.off) end
+      bucket({ "Expertise" }, w.Expertise, caps.exp, cap, CR_EXPERTISE, 0.05)
+    end
+  end
+  return ctx
+end
+
+-- What a change of dR rating in a cap's stats is worth, from x0 rating past the cap
+-- (default: where the character stands now). Below the cap a point is worth the weight,
+-- past it the small remainder.
+function Whole.mistsCapGain(b, dR, x0)
+  if not b.head then return dR * b.w end
+  x0 = x0 or -b.head
+  local function f(x) return b.w * (math.min(x, 0) + b.over * math.max(x, 0)) end
+  return f(x0 + dR) - f(x0)
+end
+
+-- The rating an item gives toward one cap
+function Whole.mistsRating(b, st)
+  local r = 0
+  for _, name in ipairs(b.stats) do r = r + (st[name] or 0) end
+  return r
+end
+
+-- An item's points from everything but the capped stats (those are counted per swap, above).
+-- offhand: it sits (or would sit) in the off hand, where its weapon DPS counts half.
+function Whole.mistsScore(ctx, link, st, offhand)
+  local w, score = ctx.w, 0
+  for name, v in pairs(st) do
+    if name ~= "dps" and not ctx.capped[name] then
+      local wt = (name == "Spell Power") and w.Intellect or w[name]
+      score = score + v * (Whole.MISTS_BUDGET[name] or 1) * (wt or 0.1)
+    end
+  end
+  local loc = select(4, GetItemInfoInstant(link))
+  local melee = ctx.sd.attack == "melee" and MELEE_WEAPONS[loc]
+  local ranged = ctx.sd.attack == "ranged" and RANGED_WEAPONS[loc]
+  if st.dps and (melee or ranged) then
+    score = score + st.dps * Whole.MISTS_DPS * (w[ctx.sd.primary] or 0.1) * (offhand and 0.5 or 1)
+  end
+  return score
+end
+
+-- The whole character: everything worn (its capped stats valued together, against the
+-- cap), plus the five base stats it has without that gear. Counted again only when a worn
+-- item, the sheet, the spec or the distance to a cap changes.
+function Whole.mistsTotal(ctx)
+  local eff = Whole.sheet()
+  if not eff then return nil end
+  local key = { ctx.spec, tostring(ctx.sd), table.concat(eff, ",") }
+  for _, b in ipairs(ctx.buckets) do key[#key + 1] = b.head and string.format("%.1f/%.2f", b.head, b.over) or "-" end
+  for slot = 1, 18 do key[#key + 1] = GetInventoryItemLink("player", slot) or "" end
+  key = table.concat(key, ";")
+  local c = curCtx.wholeMists
+  if c and c.key == key then return c.total, c.gear, c.own end
+  local gear, worn, rating = 0, {}, {}
+  for slot = 1, 18 do
+    local l = slot ~= 4 and GetInventoryItemLink("player", slot)   -- not the shirt
+    if l then
+      local st = Whole.mistsStats(l)
+      gear = gear + Whole.mistsScore(ctx, l, st, slot == 17)
+      for _, stat in ipairs(Whole.MISTS_PRIMARY) do worn[stat] = (worn[stat] or 0) + (st[stat] or 0) end
+      for i, b in ipairs(ctx.buckets) do rating[i] = (rating[i] or 0) + Whole.mistsRating(b, st) end
+    end
+  end
+  for i, b in ipairs(ctx.buckets) do
+    local r = rating[i] or 0
+    gear = gear + Whole.mistsCapGain(b, r, b.head and (-b.head - r))   -- from bare to what you wear
+  end
+  local own = 0
+  for i, stat in ipairs(Whole.MISTS_PRIMARY) do
+    own = own + math.max(0, eff[i] - (worn[stat] or 0)) * (Whole.MISTS_BUDGET[stat] or 1) * (ctx.w[stat] or 0.1)
+  end
+  curCtx.wholeMists = { key = key, total = gear + own, gear = gear, own = own }
+  return gear + own, gear, own
+end
+
+-- Which worn slots a new item competes with, and whether their scores add up. Forever's
+-- rules on retail's weapons: no ranged slot, Titan's Grip.
+function Whole.mistsSlots(link, equipLoc)
+  local two = retailTwoHander(link)
+  if RANGED_WEAPONS[equipLoc] and not two then equipLoc = "INVTYPE_WEAPONMAINHAND" end   -- a wand
+  local mh = GetInventoryItemLink("player", 16)
+  local oh = GetInventoryItemLink("player", 17)
+  local mhTwo = mh and retailTwoHander(mh)
+  local ohLoc = oh and select(4, GetItemInfoInstant(oh))
+  if two then
+    if oh and mhTwo then return { 16, 17 }, false end   -- Titan's Grip: replaces the weaker one
+    if oh then return { 16, 17 }, true end              -- must beat both hands together
+    return { 16 }, false
+  end
+  if mhTwo and not oh then
+    -- an off-hand means giving up the two-hander: a loadout choice, not an upgrade
+    if equipLoc == "INVTYPE_SHIELD" or equipLoc == "INVTYPE_WEAPONOFFHAND" or equipLoc == "INVTYPE_HOLDABLE" then return nil end
+    if equipLoc == "INVTYPE_WEAPON" or equipLoc == "INVTYPE_WEAPONMAINHAND" then return { 16 }, false end
+  end
+  if equipLoc == "INVTYPE_WEAPON" then
+    -- one hand: the main hand, or either hand while dual wielding
+    if ohLoc == "INVTYPE_WEAPON" or ohLoc == "INVTYPE_WEAPONOFFHAND" or ohLoc == "INVTYPE_2HWEAPON" then
+      return { 16, 17 }, false
+    end
+    return { 16 }, false
+  end
+  return SLOTMAP[equipLoc], false
+end
+
+function Whole.mistsEval(link)
+  if type(GetItemInfoInstant) ~= "function" then return nil end
+  local equipLoc = select(4, GetItemInfoInstant(link))
+  if not equipLoc or not SLOTMAP[equipLoc] then return nil end
+  if cannotEquip(link) or ClassLocked(link) then return nil end
+  local ctx = Whole.mistsCtx()
+  if not ctx then return nil end
+  -- a tank holds a shield: a two-hander is not its upgrade
+  if ctx.sd.role == "TANK" and equipLoc == "INVTYPE_2HWEAPON" and (ctx.class == "WARRIOR" or ctx.class == "PALADIN") then
+    return nil
+  end
+  local list, combined = Whole.mistsSlots(link, equipLoc)
+  if not list or Whole.worn(link, list) then return nil end
+  local total = Whole.mistsTotal(ctx)
+  if not total or total <= 0 then return nil end
+  local st = Whole.mistsStats(link)
+  -- The gain of wearing it in place of the items in `slots`, the new one in the off hand or not
+  local function gain(slots, offhand)
+    local d = Whole.mistsScore(ctx, link, st, offhand)
+    local old = {}
+    for _, slot in ipairs(slots) do
+      local eqLink = GetInventoryItemLink("player", slot)
+      if eqLink then
+        local est = Whole.mistsStats(eqLink)
+        d = d - Whole.mistsScore(ctx, eqLink, est, slot == 17)
+        old[#old + 1] = est
+      end
+    end
+    for _, b in ipairs(ctx.buckets) do
+      local dR = Whole.mistsRating(b, st)
+      for _, est in ipairs(old) do dR = dR - Whole.mistsRating(b, est) end
+      d = d + Whole.mistsCapGain(b, dR)
+    end
+    return d, #old == 0
+  end
+  -- Both hands together (a two-hander), or else the slot where it gains most - for a ring
+  -- the weaker ring, for a one-hander while dual wielding the main hand or the off hand.
+  -- Of two equal gains an empty slot wins. "Empty" means no item at all.
+  local delta, empty
+  if combined then
+    delta, empty = gain(list, false)
+  else
+    for _, slot in ipairs(list) do
+      local d, e = gain({ slot }, slot == 17)
+      if not delta or d > delta or (d == delta and e) then delta, empty = d, e end
+    end
+  end
+  local share = Whole.share(delta, total)
+  if not share then return nil end
+  local name = GetItemInfo(link) or (link:match("%[(.-)%]")) or "item"
+  return { name = name, delta = delta, share = share, pct = (not empty) and share or nil }
+end
+
 UI.RefreshMists = function()
   if not UI.frame then return end
   local class, specName, sd = RetailDetect()
   curCtx.role = nil
   curCtx.weights = {}
-  curCtx.retailSd = false         -- no item verdicts on Mists yet
+  curCtx.retailSd = false
   wipe(bagCache)
   UI.gemBtn:Hide(); UI.enchBtn:Hide(); UI.ctxBtn:Hide(); UI.row2:Hide()
   UI.radar:Hide()
@@ -3824,48 +4128,14 @@ UI.RefreshMists = function()
     UI.specBtn.text:SetWidth(maxSpec - 12)
   end
 
-  local function base(key, offset)
-    local util = rawget(_G, "PaperDollFrameUtil")
-    local t = type(util) == "table" and type(util.Constants) == "table" and util.Constants[key]
-    return (type(t) == "table" and tonumber(t[offset])) or UI.MISTS_BASE[key][offset]
-  end
-  local function sum(a, b)
-    a, b = desecret(a), desecret(b)
-    if a == nil and b == nil then return nil end
-    return num(a) + num(b)
-  end
-  local maxLevel = safe(GetMaxPlayerLevel) or 90
-  local vsBoss = level >= maxLevel - 5
-  local off = vsBoss and 3 or 0
+  local function base(key, offset) return UI.MistsBase(key, offset) end
+  local perPct = UI.MistsPerPct
+  local caps = UI.MistsCaps(sd)    -- the same reading the item verdicts weigh against
+  local maxLevel, vsBoss, off = caps.maxLevel, caps.vsBoss, caps.off
   local versus = vsBoss and "a raid boss" or ("level " .. level)
+  local attack, tank, reads, hitCR = caps.attack, caps.tank, caps.reads, caps.hitCR
+  local exp, hit = caps.exp, caps.hit
 
-  -- What the spec attacks with decides which caps it has: melee and ranged need hit
-  -- and expertise, casters spell hit, healers nothing. A tank faces the boss, so
-  -- parry counts for it; a damage dealer stands behind, where nothing is parried.
-  local attack = sd and sd.attack
-  local tank = sd and sd.role == "TANK"
-  local reads = attack or ((sd and sd.primary == "Intellect") and "spell") or "melee"
-  local hitCR = (attack == "ranged" and CR_HIT_RANGED) or (attack == "spell" and CR_HIT_SPELL) or CR_HIT_MELEE
-  local e1, _, e3 = safe(rawget(_G, "GetExpertisePercent") or GetExpertise)
-  local exp = desecret(reads == "ranged" and e3 or e1)
-  local hit
-  if reads == "spell" then hit = sum(safe(GetCombatRatingBonus, CR_HIT_SPELL), safe(GetSpellHitModifier))
-  else hit = sum(safe(GetCombatRatingBonus, hitCR), safe(GetHitModifier)) end
-  -- A caster's expertise counts toward spell hit in combat, but the character sheet
-  -- leaves it out of the spell hit it shows. Players measured it on Mists Classic
-  -- (Blizzard forums, "Expertise doesn't increase spell hit for casters") and every
-  -- caster guide caps hit and expertise together at 15%. So it is added here.
-  if attack == "spell" and hit and exp then hit = hit + exp end
-
-  -- Rating per 1%: the character's own ratio whenever there is rating to read it
-  -- from, else the level-cap number the data file carries (it is stated in the guides).
-  local function perPct(cr)
-    local r, b = desecret(safe(GetCombatRating, cr)), desecret(safe(GetCombatRatingBonus, cr))
-    if r and b and r > 0 and b > 0 then return r / b end
-    local roster = ns.SpecData()
-    if level >= maxLevel and roster and roster.RATING_PER_PCT then return roster.RATING_PER_PCT end
-    return nil
-  end
   local function ratingOf(pct, cr)
     local p = perPct(cr)
     return p and math.floor(pct * p + 0.5) or nil
@@ -6187,8 +6457,8 @@ local function DumpPanel()
                           pick = (pc or "?") .. " / " .. (ps or "none"), detected = detected },
               verdicts = scores, character = total and { total = total, gear = gearPart, own = ownPart } or nil }
   end
-  if not FOREVER and not MISTS then
-    -- Retail, TBC and Era (1.3.0): the verdict on everything carried, and the whole character
+  if not FOREVER then
+    -- Retail, TBC, Era and Mists (1.3.0): the verdict on everything carried, and the whole character
     -- its percent is a share of - so one dump on real gear shows whether the steps sit right.
     local getLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
     local getSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
@@ -6212,6 +6482,19 @@ local function DumpPanel()
       local pc, ps = ns.EraPick()
       total = { total = t, gear = gearPart, own = ownPart, pick = (pc or "?") .. " / " .. (ps or "none"),
                 judging = ns.fvSd and "yes" or "no (no list of your own class, or Season of Discovery)" }
+    elseif MISTS then
+      -- the total split into worn gear and own stats, the spec it judged by, and each cap
+      -- with the rating still missing (negative: past it)
+      local ctx = Whole.mistsCtx()
+      local t, gearPart, ownPart
+      if ctx then t, gearPart, ownPart = Whole.mistsTotal(ctx) end
+      local caps = {}
+      for _, b in ipairs(ctx and ctx.buckets or {}) do
+        caps[#caps + 1] = string.format("%s: %s%% of %s%%, %s", table.concat(b.stats, "+"), tostring(b.cur),
+          tostring(b.cap), b.head and string.format("%.0f rating to go", b.head) or "rating per % unknown")
+      end
+      total = { total = t, gear = gearPart, own = ownPart, spec = ctx and ctx.spec, caps = caps,
+                judging = ctx and "yes" or "no (no specialization)" }
     elseif RETAIL then
       local sd = retailSpecSD()
       total = sd and Whole.retail(sd)
