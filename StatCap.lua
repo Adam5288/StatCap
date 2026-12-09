@@ -830,12 +830,13 @@ local STAT_GLOBALS = {
 -- One tooltip line's stats, added to t. Where two wordings read the same words, the longer one
 -- wins and the shorter one is not counted: Russian's own "%c%d к силе" (Strength) is the start of
 -- "+2 к силе атаки" (Attack Power), which used to count as both. Wordings that do not overlap
--- ("+3 Hit Rating and +3 Agility") all count.
+-- ("+3 Hit Rating and +3 Agility") all count. A wording may carry a second stat for its second
+-- number: the old "+10/10 STR/STA" names both stats in one run of text, which two wordings cannot.
 ns.ReadStatLine = function(low, patterns, t)
   local hits = {}
   for i, p in ipairs(patterns) do
-    local s, e, n = low:find(p[1])
-    if s and n then hits[#hits + 1] = { s, e, n, p[2], i } end
+    local s, e, n, n2 = low:find(p[1])
+    if s and n then hits[#hits + 1] = { s, e, n, p[2], i, p[3] and n2, p[3] } end
   end
   if #hits > 1 then
     table.sort(hits, function(a, b)
@@ -854,6 +855,7 @@ ns.ReadStatLine = function(low, patterns, t)
       -- stat "": a wording of something not counted (ranged attack power, ...) - it only keeps
       -- a shorter wording inside it from reading those words
       if h[4] ~= "" then t[h[4]] = (t[h[4]] or 0) + (tonumber((h[3]:gsub(",", ""))) or 0) end
+      if h[6] then t[h[7]] = (t[h[7]] or 0) + (tonumber((h[6]:gsub(",", ""))) or 0) end
     end
   end
   return t
@@ -864,11 +866,12 @@ do
   local covered, seen = {}, {}
   -- One pattern once: two globals with the same wording in some language must not count
   -- the same line twice.
-  local function add(p, stat)
+  local function add(p, stat, stat2)
     if seen[p] then return end
     seen[p] = true
-    PARSE_LOCALE[#PARSE_LOCALE + 1] = { p, stat }
+    PARSE_LOCALE[#PARSE_LOCALE + 1] = { p, stat, stat2 }
     covered[stat] = true
+    if stat2 then covered[stat2] = true end
   end
   for _, entry in ipairs(STAT_GLOBALS) do
     local stat = entry[1]
@@ -894,8 +897,10 @@ do
   for _, t in ipairs(D and D.ENCHANT_LINES and D.ENCHANT_LINES[loc or ""] or {}) do
     local sample = ns.lower(t[1]):gsub("#", "7")
     local read = ns.ReadStatLine(sample, PARSE_LOCALE, {})
-    if not (read[t[2]] == 7 and next(read, next(read)) == nil) then
-      add((ns.lower(t[1]):gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1"):gsub("#", "([%%d,]+)")), t[2])
+    local stats = t[3] and 2 or 1
+    for _ in pairs(read) do stats = stats - 1 end
+    if not (stats == 0 and read[t[2]] == 7 and (not t[3] or read[t[3]] == 7)) then
+      add((ns.lower(t[1]):gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1"):gsub("#", "([%%d,]+)")), t[2], t[3])
     end
   end
   -- Any stat the client had no wording for keeps its English pattern rather than

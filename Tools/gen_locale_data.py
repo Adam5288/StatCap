@@ -355,8 +355,8 @@ def parser(globals_, loc, enchant_lines=None):
     if enchant_lines:
         L.execute("D.ENCHANT_LINES = { [LOC] = {} }")
         t = L.eval("D.ENCHANT_LINES[LOC]")
-        for i, (w, stat) in enumerate(enchant_lines, 1):
-            t[i] = L.table(w, stat)
+        for i, entry in enumerate(enchant_lines, 1):
+            t[i] = L.table(*entry)
     L.execute(parser_code() + PARSE_LINE)
     fn = L.eval("PARSE_LINE")
     lo = L.eval("ns.lower")
@@ -428,22 +428,28 @@ EN_WORDS = [
     ("+#/14 AGI/FR", "agility"),
     ("+#/14 INT/FR", "intellect"),
     ("+#/14 SPI/FR", "spirit"),
+    # ... and two stats in one run of text: a second stat for the second number
+    ("+#/# STR/STA", "strength", "stamina"),
+    ("+#/#/110/15 STR/STA/AC/FR", "strength", "stamina"),
+    ("+#/#/100/15 INT/SPI/MANA/FR", "intellect", "spirit"),
 ]
 
 
 def en_words_read(name):
     """What EN_WORDS reads in one name: the longest wording first, words read once (as ns.ReadStatLine)."""
     low, hits = lower(name), []
-    for k, (w, stat) in enumerate(EN_WORDS):
-        for m in re.finditer(word_re(w), low):
-            hits.append((m.start(), m.end(), int(m.group(1).replace(",", "")), stat, k))
-    hits.sort(key=lambda h: (-(h[1] - h[0]), h[4]))
+    for k, entry in enumerate(EN_WORDS):
+        for m in re.finditer(word_re(entry[0]), low):
+            got = [(st, int(m.group(j + 1).replace(",", ""))) for j, st in enumerate(entry[1:])]
+            hits.append((m.start(), m.end(), got, k))
+    hits.sort(key=lambda h: (-(h[1] - h[0]), h[3]))
     taken, out = [], {}
-    for s, e, n, stat, _ in hits:
+    for s, e, got, _ in hits:
         if all(e <= a or b <= s for a, b in taken):
             taken.append((s, e))
-            if stat:
-                out[stat] = out.get(stat, 0) + n
+            for stat, n in got:
+                if stat:
+                    out[stat] = out.get(stat, 0) + n
     return out
 
 
@@ -454,7 +460,7 @@ def en_lines(gs, enchants):
     truth = {i: plain(n) for i, n in en.items()}
     p = parser(gs["enUS"], "enUS", EN_WORDS)
     lows = [lower(n) for n in en.values()]
-    unused = [w for w, _ in EN_WORDS if not any(re.search(word_re(w), x) for x in lows)]
+    unused = [x[0] for x in EN_WORDS if not any(re.search(word_re(x[0]), y) for y in lows)]
     bad, gained = [], []
     for i, n in en.items():
         before, words, got = truth[i], en_words_read(n), p(n)
@@ -622,11 +628,28 @@ def enchant_lines(gs, enchants):
                 words.setdefault(w, set()).add(stat)
         # a wording two stats share says nothing
         lines = sorted(((w, s.pop()) for w, s in words.items() if len(s) == 1), key=lambda x: (x[1], x[0]))
+        # English's two-stat wordings ("+#/# STR/STA") in this language: the name with English's numbers,
+        # the first read for the first stat and the next for the second ("KRA/AUS +#/#")
+        for i, n in en.items():
+            for e in EN_WORDS:
+                m = len(e) == 3 and re.search(word_re(e[0]), lower(n))
+                ln = names.get(i) or ""
+                if not m or nums(ln) != nums(n):
+                    continue
+                w, at = ln, 0
+                for v in (m.group(1), m.group(2)):
+                    f = re.compile(r"(?<!\d)%s(?!\d)" % int(v.replace(",", ""))).search(w, at)
+                    if not f:
+                        break
+                    w, at = w[:f.start()] + "#" + w[f.end():], f.start() + 1
+                else:
+                    if re.search(r"[^\s\d#+\-%.,/()]", w) and w not in {x[0] for x in lines}:
+                        lines.append((w, e[1], e[2]))
         # Wordings of what English reads as nothing, where this language would read something: they
         # take their words, so a shorter wording inside them cannot ("원거리 전투력 +24" is ranged attack
         # power, which English does not count; "전투력 +#" alone is attack power). Stat "" = read nothing.
         p = parser(gs[loc], loc, lines)
-        known = {w for w, _ in lines}
+        known = {x[0] for x in lines}
         for i, t in truth.items():
             en_n = re.findall(r"\d+", en[i])
             if not t and len(en_n) == 1 and p(names.get(i) or ""):
@@ -681,7 +704,7 @@ def enchant_lines(gs, enchants):
                     changed = True
         report.append("%s: %d wordings (%d read nothing); of %d enchantments English reads: %d the same, %d more "
                       "than English, %d carry other numbers here, %d wrong; %d read where English reads nothing" % (
-                          loc, len(lines), sum(1 for _, s in lines if s == ""),
+                          loc, len(lines), sum(1 for x in lines if x[1] == ""),
                           len(same) + len(more) + len(other) + len(wrong), len(same), len(more), len(other),
                           len(wrong), len(extra)))
         out[loc] = (lines, {"more": more, "other": other, "wrong": wrong, "extra": extra})
@@ -723,13 +746,13 @@ def main():
          "-- are not the names' words, and they judge the other languages too.",
          "D.ENCHANT_LINES = {"]
     b.append("  enUS = {")
-    for w, s in en_words:
-        b.append("    { %s, %s }," % (lua_str(w), lua_str(s)))
+    for e in en_words:
+        b.append("    { %s }," % ", ".join(lua_str(x) for x in e))
     b.append("  },")
     for loc in LOCALES:
         b.append("  %s = {" % loc)
-        for w, s in ench[loc][0]:
-            b.append("    { %s, %s }," % (lua_str(w), lua_str(s)))
+        for e in ench[loc][0]:
+            b.append("    { %s }," % ", ".join(lua_str(x) for x in e))
         b.append("  },")
     b += ["}", "-- END gen_locale_data"]
     put_block(os.path.join(HERE, "StatCapData.lua"), "\n".join(b))
