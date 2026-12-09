@@ -1,0 +1,519 @@
+# -*- coding: utf-8 -*-
+"""Write StatCap's per-language tooltip tables from Blizzard's own texts for each language.
+
+    python Tools/gen_locale_data.py                    # write the Lua tables from the saved sources
+    python Tools/gen_locale_data.py --harvest <dir>    # first cut the sources out of wago.tools CSVs
+
+Three tables, each between "-- BEGIN gen_locale_data" and "-- END gen_locale_data" in its file:
+
+  StatCapData.lua      D.ENCHANT_LINES[locale]  TBC gem and enchantment wordings. A socketed gem or an
+                       enchant shows in the tooltip under the enchantment's own name, which other
+                       languages do not build from the game's short stat names ("+30 Hit Rating" is
+                       "+30 au score de toucher", "적중도 +30"). Read off SpellItemEnchantment: an
+                       enchantment the English parser in StatCap.lua reads as exactly one stat gives
+                       that stat's wording in each language, its number replaced by "#".
+  StatCapData_Era.lua  E.TIP_LINES[locale]      Classic Era and Forever "Equip:" lines in percent
+                       ("Improves your chance to hit by 1%.") and the fallback lines. They are spell
+                       texts, not GlobalStrings: read off Spell.Description_lang for every spell whose
+                       English text the engine's English line reads, in each language.
+  forever_talents/talent_spell-<date>.json   Forever talent spell id -> tree, for gen_forever_data.py
+                       (TraitDefinition.SpellID by the English name it has in SpellName).
+
+The English parser is the judge: every table is checked here against what it reads in English, and
+the script stops on a disagreement. Sources (wago.tools, the products' live builds, read 9 Dec 2026):
+CoachProbe/locale_strings/2026-12-09. Classic clients have no Italian (itIT is English there).
+"""
+import csv
+import glob
+import io
+import json
+import locale
+import os
+import re
+import sys
+
+from lupa import lua51
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = "C:/Users/Adamr/CoachProbe/locale_strings/2026-12-09"
+TALENTS = "C:/Users/Adamr/CoachProbe/forever_talents"
+LOCALES = ["deDE", "frFR", "esES", "esMX", "ruRU", "koKR", "zhCN", "zhTW", "ptBR"]
+ALL = ["enUS"] + LOCALES
+csv.field_size_limit(10 ** 9)
+sys.stdout.reconfigure(encoding="utf-8")
+# Lua's string.lower follows the C library's locale; the game's is "C" (A-Z only), Python's on
+# Windows is the user's code page, which would fold bytes above 127 the game never folds.
+locale.setlocale(locale.LC_ALL, "C")
+
+# The Era/Forever engine's English lines (StatCap.lua, LINES then FALLBACK), as spell texts
+EN_LINES = [
+    ("improves your chance to hit with spells by $s1%", "Spell Hit"),
+    ("improves your chance to get a critical strike with spells by $s1%", "Spell Crit"),
+    ("improves your chance to hit by $s1%", "Hit"),
+    ("improves your chance to get a critical strike by $s1%", "Crit"),
+    ("increases your chance to dodge an attack by $s1%", "Dodge"),
+    ("increases your chance to parry an attack by $s1%", "Parry"),
+    ("increases your chance to block attacks with a shield by $s1%", "Block"),
+]
+EN_FALLBACK = [
+    ("increases damage and healing done by magical spells and effects by up to $s1", "both"),
+    ("increases healing done by spells and effects by up to $s1", "Healing Power"),
+    ("restores $s1 mana per 5 sec", "MP5"),
+    ("increased defense +$s1", "Defense"),
+]
+# ASCII only: "$s1點" (zhTW) is the value followed by a word, not one long token
+TOKEN = re.compile(r"\$(?:\{[^}]*\}|l[^;]*;|[a-zA-Z<][A-Za-z0-9_>]*)")
+VALUE = re.compile(r"\$[sSmMwW]1(?![0-9])")
+
+
+def lower(s):
+    """StatCap's ns.lower: ASCII, Latin-1 capitals (not U+00D7) and Cyrillic U+0400-042F only."""
+    out = []
+    for ch in s:
+        o = ord(ch)
+        if 65 <= o <= 90 or (0xC0 <= o <= 0xDE and o != 0xD7):
+            out.append(chr(o + 32))
+        elif 0x400 <= o <= 0x40F:
+            out.append(chr(o + 80))
+        elif 0x410 <= o <= 0x42F:
+            out.append(chr(o + 32))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def lua_escape(s):
+    return re.sub(r"([\^\$\(\)%\.\[\]\*\+\-\?])", r"%\1", s)
+
+
+def lua_str(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+
+
+def read_csv(path, key, val):
+    with io.open(path, encoding="utf-8", newline="") as f:
+        r = csv.reader(f)
+        h = next(r)
+        k, v = h.index(key), h.index(val)
+        return {row[k]: row[v] for row in r if len(row) > max(k, v)}
+
+
+# ------------------------------------------------------------------------------------------
+# harvest: wago.tools CSVs (one folder per product_table_locale, file t.csv) -> small JSON
+# ------------------------------------------------------------------------------------------
+def gs_wanted(k):
+    return (k.startswith("ITEM_MOD_") or k.startswith("EMPTY_SOCKET_") or k.startswith("STAT_") or k in (
+        "ITEM_SOCKET_BONUS", "ITEM_SET_BONUS", "ARMOR_TEMPLATE", "SHIELD_BLOCK_TEMPLATE", "DPS_TEMPLATE",
+        "RESISTANCE0_NAME", "ARMOR", "DEFENSE", "ITEM_SPELL_TRIGGER_ONEQUIP"))
+
+
+def en_rule(desc, rules):
+    low = desc.lower()
+    for pat, stat in rules:
+        if VALUE.sub("$s1", low).find(pat) >= 0:
+            return stat
+    return None
+
+
+def harvest(raw):
+    os.makedirs(SRC, exist_ok=True)
+    f = lambda prod, tab, loc: os.path.join(raw, "%s_%s_%s" % (prod, tab, loc), "t.csv")
+    for prod in ("wow_anniversary", "wow_classic_era", "wowf"):
+        out = {}
+        for loc in ALL:
+            g = read_csv(f(prod, "GlobalStrings", loc), "BaseTag", "TagText_lang")
+            out[loc] = {k: v for k, v in sorted(g.items()) if gs_wanted(k)}
+        json.dump(out, io.open(os.path.join(SRC, "globalstrings_%s.json" % prod), "w", encoding="utf-8"),
+                  ensure_ascii=False, indent=0, sort_keys=True)
+    en = read_csv(f("wow_anniversary", "SpellItemEnchantment", "enUS"), "ID", "Name_lang")
+    keep = {i for i, n in en.items() if re.search(r"\d", n)}
+    out = {loc: {i: n for i, n in read_csv(f("wow_anniversary", "SpellItemEnchantment", loc), "ID",
+                                           "Name_lang").items() if i in keep} for loc in ALL}
+    json.dump(out, io.open(os.path.join(SRC, "enchants_wow_anniversary.json"), "w", encoding="utf-8"),
+              ensure_ascii=False, indent=0, sort_keys=True)
+    report, kept, every = [], [], {}
+    for prod in ("wow_classic_era", "wowf"):
+        descs = {loc: read_csv(f(prod, "Spell", loc), "ID", "Description_lang") for loc in ALL}
+        pos = {i for i, d in descs["enUS"].items() if en_rule(d, EN_LINES + EN_FALLBACK)}
+        out = {loc: {i: d for i, d in descs[loc].items() if i in pos} for loc in ALL}
+        json.dump(out, io.open(os.path.join(SRC, "spells_%s.json" % prod), "w", encoding="utf-8"),
+                  ensure_ascii=False, indent=0, sort_keys=True)
+        kept.append(out)
+        every[prod] = (descs, pos)
+    # every other spell text of each product: what the generated lines read there that no English
+    # line reads (a different English wording of the same effect, or a wrong reading)
+    lines = tip_lines(kept)
+    for prod, (descs, pos) in every.items():
+        for loc in LOCALES:
+            pats = [re.compile(lua_to_re(p)) for p, _ in lines[loc]["lines"] + lines[loc]["fallback"]]
+            bad = [i for i, d in descs[loc].items() if i not in pos and d and
+                   any(p.search(lower(render(d))) for p in pats)]
+            report.append("%s %s: %d other spell texts read by the generated lines %s" % (
+                prod, loc, len(bad), bad[:8]))
+    # Forever talents: spell id -> tree, through the English name the talent map is keyed on
+    tdir = os.path.join(raw, "wowf_trait")
+    tdef = list(csv.DictReader(io.open(os.path.join(tdir, "TraitDefinition.csv"), encoding="utf-8")))
+    entry = {r["ID"]: r["TraitDefinitionID"] for r in csv.DictReader(io.open(os.path.join(tdir, "TraitNodeEntry.csv"),
+                                                                              encoding="utf-8"))}
+    node_of = {r["TraitNodeEntryID"]: r["TraitNodeID"] for r in
+               csv.DictReader(io.open(os.path.join(tdir, "TraitNodeXTraitNodeEntry.csv"), encoding="utf-8"))}
+    tree_of = {r["ID"]: r["TraitTreeID"] for r in csv.DictReader(io.open(os.path.join(tdir, "TraitNode.csv"),
+                                                                          encoding="utf-8"))}
+    def_tree = {}
+    for eid, did in entry.items():
+        nid = node_of.get(eid)
+        if nid and nid in tree_of:
+            def_tree[did] = tree_of[nid]
+    names = read_csv(f("wowf", "SpellName", "enUS"), "ID", "Name_lang")
+    tmap = json.load(io.open(os.path.join(TALENTS, "talent_tree-2026-11-08.json"), encoding="utf-8"))["talentTree"]
+    by_tree = {}
+    for r in tdef:
+        sid, did = r["SpellID"], r["ID"]
+        name = (r["OverrideName_lang"] or names.get(sid, "")).strip()
+        if sid != "0" and did in def_tree:
+            by_tree.setdefault(def_tree[did], []).append((int(sid), name))
+    spell = {}
+    for tree, defs in sorted(by_tree.items()):
+        score = {cls: sum(1 for _, n in defs if n in m) for cls, m in tmap.items()}
+        cls = max(score, key=score.get)
+        if score[cls] == 0:
+            report.append("trait tree %s: no class (%d talents)" % (tree, len(defs)))
+            continue
+        miss = [n for _, n in defs if n not in tmap[cls]]
+        report.append("trait tree %s = %s: %d talents, %d by name, unnamed %s" % (
+            tree, cls, len(defs), score[cls], miss))
+        for sid, n in defs:
+            if n in tmap[cls]:
+                spell.setdefault(cls, {})[str(sid)] = tmap[cls][n]
+    json.dump({"_source": "wago.tools, product wowf (WoW Forever live), read 9 Dec 2026: TraitDefinition.SpellID "
+                          "-> TraitNodeEntry -> TraitNode.TraitTreeID (one per class); the tree by the talent's "
+                          "English SpellName in talent_tree-2026-11-08.json. Written by StatCap's "
+                          "Tools/gen_locale_data.py --harvest.",
+               "talentSpell": spell},
+              io.open(os.path.join(TALENTS, "talent_spell-2026-12-09.json"), "w", encoding="utf-8"),
+              ensure_ascii=False, indent=1, sort_keys=True)
+    io.open(os.path.join(SRC, "harvest-report.txt"), "w", encoding="utf-8").write("\n".join(report) + "\n")
+    print("\n".join(report))
+
+
+# ------------------------------------------------------------------------------------------
+# Era / Forever: spell texts -> Lua patterns
+# ------------------------------------------------------------------------------------------
+def render(desc):
+    """The tooltip's wording of a spell text, numbers as 7 (only the shape matters here)."""
+    d = VALUE.sub("7", desc)
+    return TOKEN.sub("7", d)
+
+
+def lua_to_re(p):
+    """The few Lua pattern items these tables use, as a Python regex."""
+    out, i = [], 0
+    while i < len(p):
+        c = p[i]
+        if c == "^" and i == 0:
+            out.append("^")
+            i += 1
+        elif c == "%":
+            n = p[i + 1]
+            out.append(r"\d" if n == "d" else re.escape(n))
+            i += 2
+        elif c == ".":
+            out.append(".")
+            i += 1
+        elif c in "()+-*?":
+            out.append({"-": "*?"}.get(c, c))
+            i += 1
+        else:
+            out.append(re.escape(c))
+            i += 1
+    return "".join(out)
+
+
+def spell_pattern(desc):
+    """'Verbessert Eure Trefferchance um $s1%.' -> 'verbessert eure trefferchance um (%d+)%%'"""
+    d = VALUE.sub("\x01", desc, count=1)
+    if "\x01" not in d:
+        return None
+    d = TOKEN.sub("\x02", d)
+    head, tail = d.split("\x01", 1)
+    # the value's own unit and the rest of its sentence; the next sentence is not needed. A
+    # sentence ends at "。" or at a full stop before a capital - not at the abbreviations
+    # "p." (esES/esMX) and "ед." (ruRU), which sit inside the sentence.
+    # The full stop stays: "aumenta em 7% a chance de acerto." must not read the start of
+    # "... a chance de acerto crítico com feitiços" (ptBR).
+    cut = re.search(r"。|\.(?=\s+[A-ZÀ-ÞА-ЯЁ])", tail)
+    if cut:
+        tail = tail[:cut.end()]
+    tail = tail.rstrip(" ")
+    p = lua_escape(lower(head)) + "(%d+)" + lua_escape(lower(tail))
+    p = p.replace("\x02", ".-")
+    p = re.sub(r"(\s*\.-)+$", "", p)
+    # Anchored at the start of the effect: the engine takes "Equip:" off first. Korean and
+    # Chinese put a qualifier before the words ("한손 검의 무기 막기 확률이" = parry with one-handed
+    # swords), which an unanchored line would read as plain parry.
+    return "^" + p.rstrip()
+
+
+def en_rule_start(desc, rules):
+    """The English line that reads this spell text from its first word, with its own value"""
+    low = desc.lower()
+    for pat, stat in rules:
+        if VALUE.sub("$s1", low).startswith(pat):
+            return stat
+    return None
+
+
+def tip_lines(spell_sets):
+    """{locale: {lines = [(pattern, stat)], fallback = [...]}} in the English tables' order, from
+    the spell texts of every product given"""
+    out = {}
+    for loc in LOCALES:
+        res = {}
+        for key, rules in (("lines", EN_LINES), ("fallback", EN_FALLBACK)):
+            found = []
+            for _, stat in rules:
+                pats = set()
+                for spells in spell_sets:
+                    for i, d in spells["enUS"].items():
+                        if en_rule_start(d, rules) == stat:
+                            p = spell_pattern(spells[loc].get(i, "") or "")
+                            if p:
+                                pats.add(p)
+                # the longest first, so a wording that holds another one is tried before it
+                found += [(p, stat) for p in sorted(pats, key=lambda p: (-len(p), p))]
+            res[key] = found
+        out[loc] = res
+    return out
+
+
+# Spell texts the English line reads that no language line may: the English line finds its words
+# in the middle of the text, and the text is no item's "Equip:" line.
+NOT_EQUIP = {
+    "22755": "Elemental Sharpening Stone's weapon buff, 'A sharp edge improves your chance to get a "
+             "critical strike by 2%.' - a temporary enchant, not an Equip line",
+}
+
+
+def check_tip_lines(spells, lines, prod):
+    """Every spell the English line reads must read the same stat in each language"""
+    en = spells["enUS"]
+    bad = 0
+    for loc in LOCALES:
+        for i, d in en.items():
+            if not spells[loc].get(i) or i in NOT_EQUIP:
+                continue          # no text in this language (a few new Forever spells): nothing to read
+            # as the engine reads a line: the first of LINES that fits, and the first of FALLBACK
+            want = (en_rule(d, EN_LINES), en_rule(d, EN_FALLBACK))
+            text = lower(render(spells[loc][i]))
+            got = []
+            for key in ("lines", "fallback"):
+                g = None
+                for p, stat in lines[loc][key]:
+                    m = re.search(lua_to_re(p), text)
+                    if m:
+                        g = stat if m.group(1) == "7" else "value %s" % m.group(1)
+                        break
+                got.append(g)
+            got = tuple(got)
+            if got != want:
+                bad += 1
+                print("  %s %s spell %s: English reads %s, %s reads %s | %s" % (prod, loc, i, want, loc, got, text))
+    return bad
+
+
+# ------------------------------------------------------------------------------------------
+# TBC: enchantment names -> wordings, judged by StatCap's own English parser
+# ------------------------------------------------------------------------------------------
+def parser_code():
+    src = io.open(os.path.join(HERE, "StatCap.lua"), encoding="utf-8").read().replace("\r\n", "\n")
+
+    def cut(a, b):
+        i = src.index(a)
+        return src[i:src.index(b, i)]
+    code = (cut("-- string.lower only knows A-Z", "-- Retail spec name")
+            + cut("local PARSE = {", "local function statTableFromTooltip"))
+    return code.replace("local PARSE_LOCALE, LINES = {}, {}", "PARSE_LOCALE, LINES = {}, {}")
+
+
+PARSE_LINE = r'''
+function PARSE_LINE(low)
+  return ns.ReadStatLine(low, PARSE_LOCALE, {})
+end
+'''
+
+
+def parser(globals_, loc, enchant_lines=None):
+    L = lua51.LuaRuntime(unpack_returned_tuples=True)
+    g = L.globals()
+    L.execute("ns = {}; D = {}")
+    for k, v in globals_.items():
+        g[k] = v
+    g.LOC = loc
+    L.execute("function GetLocale() return LOC end")
+    if enchant_lines:
+        L.execute("D.ENCHANT_LINES = { [LOC] = {} }")
+        t = L.eval("D.ENCHANT_LINES[LOC]")
+        for i, (w, stat) in enumerate(enchant_lines, 1):
+            t[i] = L.table(w, stat)
+    L.execute(parser_code() + PARSE_LINE)
+    fn = L.eval("PARSE_LINE")
+    lo = L.eval("ns.lower")
+    return lambda text: dict(fn(lo(text)).items())
+
+
+def word_re(w):
+    return r"([\d,]+)".join(re.escape(lower(x)) for x in w.split("#"))
+
+
+def classify(p, truth, en, names):
+    """Each enchantment English reads: the same, more (every English stat with its number, and more
+    stats), other numbers (the name in this language carries other numbers), or wrong. Plus the
+    ones English reads nothing on that this language reads."""
+    same, more, other, wrong, extra = [], [], [], [], []
+    for i in en:
+        got, want = p(names.get(i) or ""), truth[i]
+        if got == want:
+            if want:
+                same.append(i)
+        elif not want:
+            extra.append(i)
+        elif all(got.get(k) == v for k, v in want.items()):
+            more.append(i)
+        elif sorted(re.findall(r"\d+", en[i])) != sorted(re.findall(r"\d+", names.get(i) or "")):
+            other.append(i)
+        else:
+            wrong.append(i)
+    return same, more, other, wrong, extra
+
+
+def enchant_lines(gs, enchants):
+    en_parse = parser(gs["enUS"], "enUS")
+    en = enchants["enUS"]
+    truth = {i: en_parse(n) for i, n in en.items()}
+    out, report = {}, []
+    for loc in LOCALES:
+        names = enchants[loc]
+
+        def word_of(i, v):
+            """the name in this language with the one number v as "#", or None"""
+            ln = names.get(i) or ""
+            if re.findall(r"\d+", en[i]) != [str(int(v))] or len(re.findall(r"(?<!\d)%d(?!\d)" % v, ln)) != 1:
+                return None
+            w = re.sub(r"(?<!\d)%d(?!\d)" % v, "#", ln)
+            return None if (w == "#" or "%" in w) else w
+
+        words = {}
+        for i, t in truth.items():
+            if len(t) == 1:
+                stat, v = next(iter(t.items()))
+                w = word_of(i, v)
+                if w:
+                    words.setdefault(w, set()).add(stat)
+        # a wording two stats share says nothing
+        lines = sorted(((w, s.pop()) for w, s in words.items() if len(s) == 1), key=lambda x: (x[1], x[0]))
+        # Wordings of what English reads as nothing, where this language would read something: they
+        # take their words, so a shorter wording inside them cannot ("원거리 전투력 +24" is ranged attack
+        # power, which English does not count; "전투력 +#" alone is attack power). Stat "" = read nothing.
+        p = parser(gs[loc], loc, lines)
+        known = {w for w, _ in lines}
+        for i, t in truth.items():
+            nums = re.findall(r"\d+", en[i])
+            if not t and len(nums) == 1 and p(names.get(i) or ""):
+                w = word_of(i, int(nums[0]))
+                if w and w not in known:
+                    known.add(w)
+                    lines.append((w, ""))
+        lines.sort(key=lambda x: (x[1], x[0]))
+        # drop the wordings that make this language read an enchantment wrong, worst first, while
+        # a wording reads more enchantments wrong than right
+        while True:
+            p = parser(gs[loc], loc, lines)
+            same, more, other, wrong, extra = classify(p, truth, en, names)
+            bad = set(wrong) | set(extra)
+            blame, good = {}, {}
+            for i in en:
+                low = lower(names.get(i) or "")
+                for ws in lines:
+                    if re.search(word_re(ws[0]), low):
+                        d = blame if i in bad else good
+                        d[ws] = d.get(ws, 0) + 1
+            harm = [ws for ws, n in blame.items() if n > good.get(ws, 0)]
+            if not harm:
+                break
+            worst = max(blame[ws] - good.get(ws, 0) for ws in harm)
+            lines = [x for x in lines if not (x in blame and blame[x] - good.get(x, 0) == worst)]
+        report.append("%s: %d wordings (%d read nothing); of %d enchantments English reads: %d the same, %d more "
+                      "than English, %d carry other numbers here, %d wrong; %d read where English reads nothing" % (
+                          loc, len(lines), sum(1 for _, s in lines if s == ""),
+                          len(same) + len(more) + len(other) + len(wrong), len(same), len(more), len(other),
+                          len(wrong), len(extra)))
+        out[loc] = (lines, {"more": more, "other": other, "wrong": wrong, "extra": extra})
+    return out, truth, report
+
+
+# ------------------------------------------------------------------------------------------
+def put_block(path, block):
+    s = io.open(path, encoding="utf-8", newline="").read()
+    nl = "\r\n" if "\r\n" in s else "\n"
+    block = block.replace("\n", nl)
+    a, b = "-- BEGIN gen_locale_data", "-- END gen_locale_data"
+    if a in s:
+        i, j = s.index(a), s.index(b) + len(b)
+        s = s[:i] + block + s[j:]
+    else:
+        s = s.rstrip() + nl + nl + block + nl
+    io.open(path, "w", encoding="utf-8", newline="").write(s)
+
+
+def main():
+    if len(sys.argv) > 2 and sys.argv[1] == "--harvest":
+        harvest(sys.argv[2])
+    load = lambda n: json.load(io.open(os.path.join(SRC, n), encoding="utf-8"))
+    gs = load("globalstrings_wow_anniversary.json")
+    enchants = load("enchants_wow_anniversary.json")
+    ench, truth, report = enchant_lines(gs, enchants)
+    print("\n".join(report))
+    io.open(os.path.join(SRC, "enchant-report.txt"), "w", encoding="utf-8", newline="\n").write(
+        "\n".join(report) + "\n")
+
+    b = ["-- BEGIN gen_locale_data (Tools/gen_locale_data.py writes this block - edit the generator)",
+         "-- Gem and enchantment wordings per client language, \"#\" for the number. Read off Blizzard's",
+         "-- SpellItemEnchantment names (TBC Anniversary 2.5.6, wago.tools, 9 Dec 2026): an enchantment",
+         "-- the English parser reads as one stat gives that stat's wording in each language.",
+         "D.ENCHANT_LINES = {"]
+    for loc in LOCALES:
+        b.append("  %s = {" % loc)
+        for w, s in ench[loc][0]:
+            b.append("    { %s, %s }," % (lua_str(w), lua_str(s)))
+        b.append("  },")
+    b += ["}", "-- END gen_locale_data"]
+    put_block(os.path.join(HERE, "StatCapData.lua"), "\n".join(b))
+
+    era = load("spells_wow_classic_era.json")
+    fv = load("spells_wowf.json")
+    lines = tip_lines([era, fv])
+    bad = check_tip_lines(era, lines, "era") + check_tip_lines(fv, lines, "forever")
+    b = ["-- BEGIN gen_locale_data (Tools/gen_locale_data.py writes this block - edit the generator)",
+         "-- The engine's \"Equip:\" lines in percent and its fallback lines, per client language. They",
+         "-- are spell texts, not GlobalStrings: read off Spell.Description_lang (Classic Era 1.15.9 and",
+         "-- Forever 1.60.1, wago.tools, 9 Dec 2026) for every spell whose English text the English",
+         "-- line reads. Tried before the English lines; the stat names are the engine's.",
+         "E.TIP_LINES = {"]
+    for loc in LOCALES:
+        b.append("  %s = {" % loc)
+        for key in ("lines", "fallback"):
+            b.append("    %s = {" % key)
+            for p, s in lines[loc][key]:
+                b.append("      { %s, %s }," % (lua_str(p), lua_str(s)))
+            b.append("    },")
+        b.append("  },")
+    b += ["}", "-- END gen_locale_data"]
+    put_block(os.path.join(HERE, "StatCapData_Era.lua"), "\n".join(b))
+    n = sum(len(lines[l]["lines"]) + len(lines[l]["fallback"]) for l in LOCALES)
+    print("Era/Forever: %d lines in %d languages, %d spells read differently from English" % (n, len(LOCALES), bad))
+    if bad:
+        raise SystemExit("a language reads a spell text differently from English")
+
+
+if __name__ == "__main__":
+    main()

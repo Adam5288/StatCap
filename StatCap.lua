@@ -66,6 +66,25 @@ local function safe(fn, ...)
   return nil
 end
 
+-- string.lower only knows A-Z. Tooltip words and the game's own wordings meet in lower
+-- case, so capitals outside ASCII must fold too: Latin-1 (deDE/frFR/esES/ptBR/itIT,
+-- "É" -> "é") and Cyrillic (ruRU, "Р" -> "р", "Ё" -> "ё"). Korean and Chinese have no case.
+-- (a field, not a local: this file sits at Lua's 200-local limit for one chunk)
+ns.lower = function(s)
+  s = s:lower()
+  if not s:find("[\195\208]") then return s end
+  return (s:gsub("\195([\128-\158])", function(c)
+    local b = c:byte()
+    if b == 151 then return nil end                       -- U+00D7 multiplication sign
+    return "\195" .. string.char(b + 32)
+  end):gsub("\208([\128-\175])", function(c)
+    local b = c:byte()
+    if b <= 143 then return "\209" .. string.char(b + 16)  -- U+0400-040F (Ё ...) -> U+0450-045F
+    elseif b <= 159 then return "\208" .. string.char(b + 32)  -- А-П -> а-п
+    else return "\209" .. string.char(b - 32) end          -- Р-Я -> р-я
+  end))
+end
+
 -- Retail spec name -> the English key D.retail.classes is written in.
 -- GetSpecializationInfo answers in the client's language, so on a non-English
 -- client every spec lookup missed and the panel showed no data. The id does not
@@ -771,11 +790,15 @@ local PARSE = {
 -- Gems and enchants also use the bare stat NAME ("+10 Hit Rating"), so the
 -- _SHORT globals earn a pattern too - except for the five base stats, whose long
 -- form already IS the "+N Name" shape and would otherwise count twice.
+-- Two shapes from other clients, read off their GlobalStrings (wago.tools, 9 Dec 2026):
+-- positional specifiers ("%1$c%2$d Beweglichkeit", deDE) and the sign in the middle of the
+-- line ("민첩성 %c%d" = "민첩성 +3", koKR), where the sign is not part of the number.
 local function statPattern(fmt)
   if type(fmt) ~= "string" then return nil end
-  local p = fmt:lower():gsub("%%c%%d", "\1"):gsub("%%d", "\1"):gsub("%%s", "\1")
+  local p = ns.lower(fmt):gsub("%%%d+%$", "%%")
+  p = p:gsub("%%c%%d", "\2"):gsub("%%d", "\1"):gsub("%%s", "\1")
   p = p:gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
-  return (p:gsub("\1", "([%%d,]+)"))
+  return (p:gsub("\2", "[%%+%%-]?([%%d,]+)"):gsub("\1", "([%%d,]+)"))
 end
 
 -- Keeping each global's trailing period matters: it is what stops the plain
@@ -804,22 +827,72 @@ local STAT_GLOBALS = {
   { "spirit",     { "ITEM_MOD_SPIRIT" } },
 }
 
+-- One tooltip line's stats, added to t. Where two wordings read the same words, the longer one
+-- wins and the shorter one is not counted: Russian's own "%c%d к силе" (Strength) is the start of
+-- "+2 к силе атаки" (Attack Power), which used to count as both. Wordings that do not overlap
+-- ("+3 Hit Rating and +3 Agility") all count.
+ns.ReadStatLine = function(low, patterns, t)
+  local hits = {}
+  for i, p in ipairs(patterns) do
+    local s, e, n = low:find(p[1])
+    if s and n then hits[#hits + 1] = { s, e, n, p[2], i } end
+  end
+  if #hits > 1 then
+    table.sort(hits, function(a, b)
+      if a[2] - a[1] ~= b[2] - b[1] then return a[2] - a[1] > b[2] - b[1] end
+      return a[5] < b[5]
+    end)
+  end
+  local taken = {}
+  for _, h in ipairs(hits) do
+    local free = true
+    for _, k in ipairs(taken) do
+      if h[1] <= k[2] and k[1] <= h[2] then free = false; break end
+    end
+    if free then
+      taken[#taken + 1] = h
+      -- stat "": a wording of something not counted (ranged attack power, ...) - it only keeps
+      -- a shorter wording inside it from reading those words
+      if h[4] ~= "" then t[h[4]] = (t[h[4]] or 0) + (tonumber((h[3]:gsub(",", ""))) or 0) end
+    end
+  end
+  return t
+end
+
 local PARSE_LOCALE, LINES = {}, {}
 do
-  local covered = {}
+  local covered, seen = {}, {}
+  -- One pattern once: two globals with the same wording in some language must not count
+  -- the same line twice.
+  local function add(p, stat)
+    if seen[p] then return end
+    seen[p] = true
+    PARSE_LOCALE[#PARSE_LOCALE + 1] = { p, stat }
+    covered[stat] = true
+  end
   for _, entry in ipairs(STAT_GLOBALS) do
     local stat = entry[1]
     for _, g in ipairs(entry[2] or {}) do
       local p = statPattern(rawget(_G, g))
-      if p then PARSE_LOCALE[#PARSE_LOCALE + 1] = { p, stat }; covered[stat] = true end
+      if p then add(p, stat) end
     end
     for _, g in ipairs(entry[3] or {}) do
       local name = rawget(_G, g)
       if type(name) == "string" and name ~= "" then
-        local esc = name:lower():gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
-        PARSE_LOCALE[#PARSE_LOCALE + 1] = { "%+([%d,]+) " .. esc, stat }
-        covered[stat] = true
+        add("%+([%d,]+) " .. ns.lower(name):gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1"), stat)
       end
+    end
+  end
+  -- Gems and enchants: their tooltip line is the enchantment's own name, which other
+  -- languages do not build from the short stat names ("+30 au score de toucher", "적중도 +30").
+  -- D.ENCHANT_LINES has them per language, read off Blizzard's enchantment names by
+  -- Tools/gen_locale_data.py. A wording the patterns above already read is not added again.
+  local loc = rawget(_G, "GetLocale") and GetLocale()
+  for _, t in ipairs(D and D.ENCHANT_LINES and D.ENCHANT_LINES[loc or ""] or {}) do
+    local sample = ns.lower(t[1]):gsub("#", "7")
+    local read = ns.ReadStatLine(sample, PARSE_LOCALE, {})
+    if not (read[t[2]] == 7 and next(read, next(read)) == nil) then
+      add((ns.lower(t[1]):gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1"):gsub("#", "([%%d,]+)")), t[2])
     end
   end
   -- Any stat the client had no wording for keeps its English pattern rather than
@@ -845,10 +918,20 @@ do
                        { "EMPTY_SOCKET_BLUE", "blue" }, { "EMPTY_SOCKET_META", "meta" },
                        { "EMPTY_SOCKET_PRISMATIC", "prismatic" } }) do
     local v = rawget(_G, g[1])
-    if type(v) == "string" then LINES.sockets[v:lower()] = g[2] end
+    if type(v) == "string" then LINES.sockets[ns.lower(v)] = g[2] end
+  end
+  -- "1048 Armor" and "39 Block" from the client's own templates: other languages put the
+  -- number last ("Armure : 1048", "Броня: 1048") or between words ("%s點護甲", "%d의 피해 방어").
+  local function lineOf(fmt, fallback)
+    if type(fmt) ~= "string" or not fmt:find("%%[ds]") then return fallback end
+    local p = ns.lower(fmt):gsub("%%%d+%$", "%%"):gsub("%%[ds]", "\1")
+    p = p:gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
+    return "^" .. p:gsub("\1", "([%%d,%%.]+)") .. "$"
   end
   local armor = rawget(_G, "RESISTANCE0_NAME") or rawget(_G, "ARMOR")
-  LINES.armor = "^([%d,]+) " .. (type(armor) == "string" and armor:lower() or "armor") .. "$"
+  LINES.armor = lineOf(rawget(_G, "ARMOR_TEMPLATE"),
+    "^([%d,]+) " .. (type(armor) == "string" and ns.lower(armor) or "armor") .. "$")
+  LINES.block = lineOf(rawget(_G, "SHIELD_BLOCK_TEMPLATE"), "^(%d+) block$")
 end
 
 local function statTableFromTooltip(link, patterns)
@@ -863,7 +946,7 @@ local function statTableFromTooltip(link, patterns)
     local fs = _G["StatCapScanTipTextLeft" .. i]
     local text = fs and fs:GetText()
     if text then
-      local low = text:lower()
+      local low = ns.lower(text)
       -- Skip CONDITIONAL lines - stats you don't actually have by equipping this item:
       --   "Socket Bonus: +6 Attack Power"  -> only pays out once the right gems are in
       --                                       (and the empty-socket credit below already
@@ -876,12 +959,7 @@ local function statTableFromTooltip(link, patterns)
       else
         skip = low:match(LINES.socketBonus) ~= nil or low:match(LINES.setBonus) ~= nil
       end
-      if not skip then
-        for _, p in ipairs(patterns) do
-          local n = low:match(p[1])
-          if n then t[p[2]] = (t[p[2]] or 0) + (tonumber((n:gsub(",", ""))) or 0) end
-        end
-      end
+      if not skip then ns.ReadStatLine(low, patterns, t) end
       -- EMPTY sockets show as "Blue Socket" / "Yellow Socket" / etc. (a filled socket
       -- shows the gem's stat line instead, which the patterns above already count).
       local socketColor
@@ -892,12 +970,12 @@ local function statTableFromTooltip(link, patterns)
         t.__socketColors = t.__socketColors or {}
         t.__socketColors[socketColor] = (t.__socketColors[socketColor] or 0) + 1
       end
-      -- Base lines: "1048 Armor" / "39 Block" (commas stripped just in case)
+      -- Base lines: "1048 Armor" / "39 Block". Whole numbers, so any grouping mark goes
+      -- ("1.048" or "1,048" alike).
       local armor = low:match(english and "^([%d,]+) armor$" or LINES.armor)
-      if armor then t.armor = (t.armor or 0) + tonumber((armor:gsub(",", ""))) end
-      -- The block line is the one wording the client ships no global for.
-      local block = low:match("^(%d+) block$")
-      if block then t.blockValue = (t.blockValue or 0) + tonumber(block) end
+      if armor then t.armor = (t.armor or 0) + (tonumber((armor:gsub("[,%.]", ""))) or 0) end
+      local block = low:match(english and "^(%d+) block$" or LINES.block)
+      if block then t.blockValue = (t.blockValue or 0) + (tonumber((block:gsub("[,%.]", ""))) or 0) end
     end
   end
   return t
@@ -1718,7 +1796,7 @@ local function ApplyGemHints(tt, link, worthGemming)
     local left = _G[base .. "TextLeft" .. i]
     local text = left and left:GetText()
     if text then
-      local low = text:lower()
+      local low = ns.lower(text)
       local color = low:match("^(%a+) socket$") or LINES.sockets[low]
       local pick = color and picks[color]
       if pick then
@@ -3047,7 +3125,8 @@ do
   end
 
   -- Ranks bought per tree. The trees' own spent counts decide (ns.ForeverGroupPoints above);
-  -- the talent names (D.forever.talentTree) decide only on a client that offers no such counts,
+  -- the talents themselves (D.forever.talentSpell by spell id, any language; D.forever.talentTree by
+  -- English name) decide only on a client that offers no such counts,
   -- and are always read too, so /stc dump shows both readings side by side.
   -- detail = also list every talent with ranks, for /stc dump.
   -- Cached until the talents change (the event handler clears ns.foreverTalents). A reading made
@@ -3057,6 +3136,8 @@ do
     local out = { pts = { 0, 0, 0 }, byName = { 0, 0, 0 }, unmatched = {}, nodes = 0, source = "none" }
     local _, class = UnitClass("player")
     local map = D.forever and D.forever.talentTree and D.forever.talentTree[class or ""]
+    -- The talent's spell id first: it is the same in every client language, the name is not.
+    local bySpell = D.forever and D.forever.talentSpell and D.forever.talentSpell[class or ""]
     local CT, TR = C_ClassTalents, C_Traits
     if not (CT and TR and CT.GetActiveConfigID and TR.GetConfigInfo and TR.GetTreeNodes) then
       out.missing = true
@@ -3087,7 +3168,8 @@ do
           if (type(name) ~= "string" or name == "") and def.spellID and spellName then name = safe(spellName, def.spellID) end
         end
         if isSecretValue(name) or type(name) ~= "string" or name == "" then name = nil end
-        local tree = name and map and map[name]
+        local sid = type(def) == "table" and tonumber(desecret(def.spellID)) or nil
+        local tree = (sid and bySpell and bySpell[sid]) or (name and map and map[name])
         if tree then out.byName[tree] = out.byName[tree] + ranks
         elseif name and #out.unmatched < 60 then out.unmatched[#out.unmatched + 1] = name end
         if detail and ranks > 0 then
@@ -3188,6 +3270,15 @@ do
     { "restores (%d+) mana per 5 sec", "MP5" },
     { "increased defense %+(%d+)", "Defense" },
   }
+  -- The same lines in the client's own language, read off Blizzard's spell texts for each
+  -- language by Tools/gen_locale_data.py (StatCapData_Era.lua). Tried before the English ones.
+  do
+    local tl = D.era and D.era.TIP_LINES and D.era.TIP_LINES[(rawget(_G, "GetLocale") and GetLocale()) or ""]
+    for i, p in ipairs(tl and tl.lines or {}) do table.insert(LINES, i, p) end
+    for i, p in ipairs(tl and tl.fallback or {}) do table.insert(FALLBACK, i, p) end
+    local eq = rawget(_G, "ITEM_SPELL_TRIGGER_ONEQUIP")
+    ns.fvEquip = type(eq) == "string" and ns.lower(eq) or nil
+  end
   -- The stats an item is counted for: the ones the tables above read off it. A row of a
   -- stat list that is not among them keeps its place in the order, and the notes name it.
   ns.fvCounted = {}
@@ -3222,7 +3313,12 @@ do
         local fs = _G["StatCapScanTipTextLeft" .. i]
         local text = fs and fs:GetText()
         if type(text) == "string" and not isSecretValue(text) then
-          local low = text:lower()
+          local low = ns.lower(text)
+          -- The client's own lines are anchored at the start of the effect, after "Equip:"
+          -- (Korean and Chinese put a qualifier first: "한손 검의 무기 막기 확률이" is parry with
+          -- one-handed swords only). The English lines read anywhere, as before.
+          local eq = ns.fvEquip
+          if eq and eq ~= "" and low:sub(1, #eq) == eq then low = (low:sub(#eq + 1):gsub("^%s+", "")) end
           for _, p in ipairs(LINES) do
             local n = tonumber(low:match(p[1]))
             if n then out[p[2]] = (out[p[2]] or 0) + n; break end
