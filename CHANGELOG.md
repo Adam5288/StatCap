@@ -12,6 +12,13 @@ the badge in your bags, by your spec's stat list. On Mists, hit and expertise co
 below the cap and very little past it. Season of Discovery shows cap bars only and no upgrade
 lines, since its runes change what each spec wants.
 
+## The upgrade badge in more places
+
+The badge now shows on group loot rolls on Retail and Forever, in the quest log on TBC, Classic
+Era and Forever, in reward choice windows and on the Great Vault on Retail, and in the bags of
+ElvUI, AdiBags, ArkInventory and BetterBags. The Great Vault has a switch of its own; the bag
+add-ons follow the Bags switch.
+
 ## One scale for upgrades on every client
 
 The percent on an upgrade is now how much stronger the item makes you overall - your gear and
