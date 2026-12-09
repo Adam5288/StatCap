@@ -1043,7 +1043,8 @@ F.specs = {
     },
     Survival = {
       stats = { "Hit", "Crit", "Agility", "Attack Power" },
-      notes = "Hit first, up to the cap on the hit bar, then crit, then agility, then attack power: two of the three guides place crit above agility, the third gives crit no place. The guides place strength and intellect differently, so neither is ranked here. The guides still revise this order as raid gear comes in.",
+      attack = "hybrid",
+      notes = "Hit first, up to the cap on the hit bar, then crit, then agility, then attack power: two of the three guides place crit above agility, the third gives crit no place. The guides place strength and intellect differently, so neither is ranked here. The guides play the tree in melee with the bow beside it, so both hit bars show and both weapons count. The guides still revise this order as raid gear comes in.",
       source = "Stat priority: Forever's guides, read 9 Dec 2026.",
     },
   },
