@@ -48,7 +48,7 @@ World of Warcraft\_retail_\Interface\AddOns\           (retail)
 World of Warcraft\_forever_\Interface\AddOns\          (World of Warcraft: Forever)
 ```
 
-Then restart the client. Requires an **English client** (talent names and tooltip parsing are English).
+Then restart the client. Works in every client language (English, German, French, Spanish, Russian, Korean, Chinese, Portuguese, Italian): items, talents and specs are read by the game's own ids and its own wording in your language. StatCap's own window is in English.
 
 Released builds are on [CurseForge](https://www.curseforge.com/wow/addons/statcoach) and [Wago](https://addons.wago.io/addons/statcoach), one package per client.
 
@@ -64,11 +64,11 @@ One source tree serves every client. Each package carries only its own client's 
 | `StatCap_Mainline.toc` | Retail (`## Interface: 120007, 120100, 120105`) |
 | `StatCap_Forever.toc` | World of Warcraft: Forever (`## Interface: 16001`), shipped as `StatCap.toc` in the Forever package |
 | `StatCap.lua` | All logic, every client |
-| `StatCapData.lua` | TBC data: 27 specs, caps, gems, enchants; every TOC loads it |
+| `StatCapData.lua` | TBC data: 27 specs, caps, gems, enchants, and gem and enchantment wordings per client language; every TOC loads it |
 | `StatCapData_Retail.lua` | Retail data: 39 specs |
-| `StatCapData_Era.lua` | Classic Era stat lists per talent tree |
+| `StatCapData_Era.lua` | Classic Era stat lists per talent tree, and the item lines Era and Forever read in each client language |
 | `StatCapData_Mists.lua` | Mists of Pandaria Classic stat lists per specialization |
-| `StatCapData_Forever.lua` | Forever: which tree each talent sits in, plus Forever's own lists |
+| `StatCapData_Forever.lua` | Forever: which tree each talent sits in (by spell id and by name), plus Forever's own lists |
 | `StatCoach/` | Settings-only folder that ships next to StatCap (StatCap was called StatCoach until 1.2.0): one TOC per client, no code, written by `Tools/make_stub.py` |
 | `Libs/` | LibStub, CallbackHandler, LibDataBroker, LibDBIcon (minimap button) |
 
