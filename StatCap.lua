@@ -5219,6 +5219,9 @@ local BADGE_SURFACES = {
   { "trade",   "Trade" },
   { "atlas",   "AtlasLoot" },
 }
+-- The Great Vault exists on retail only; elsewhere the menu does not offer a
+-- switch for a window that cannot open.
+if RETAIL then table.insert(BADGE_SURFACES, 6, { "vault", "Great Vault" }) end
 
 -- Right-click settings menu -- tries the modern Menu API, falls back to EasyMenu
 local settingsMenuFrame
@@ -5583,10 +5586,13 @@ local function UpdateQuestBadges()
   for _, btn in pairs(rf.RewardButtons) do
     local holder = btn.scBadge
     local pct
-    if btn:IsShown() and btn.type and btn.GetID then
+    -- A currency reward keeps its own index in GetID, and asking for the ITEM at
+    -- that index names a different reward - so a currency button could wear the
+    -- badge of the piece beside it. Only buttons that hold an item are asked.
+    if btn:IsShown() and btn.type and btn.GetID
+       and (btn.objectType == nil or btn.objectType == "item") then
       -- questLog set = viewing from the quest log; nil = talking to the NPC.
-      -- Non-item rewards (currency/spells) yield no equip location in evalItem
-      -- and fall through to "no badge" naturally.
+      -- Spells yield no equip location in evalItem and fall through to "no badge".
       local link
       if QuestInfoFrame.questLog then
         link = GetQuestLogItemLink(btn.type, btn:GetID())
@@ -5761,14 +5767,19 @@ end
 -- timer, usually with three other people waiting - so the badge is worth more
 -- here than anywhere else. The tooltip already carried a verdict; this puts it
 -- on the icon so it is readable without hovering at all.
-if type(GroupLootFrame_OpenNewFrame) == "function" then
-  hooksecurefunc("GroupLootFrame_OpenNewFrame", function()
-    for i = 1, (NUM_GROUP_LOOT_FRAMES or 4) do
-      local f = _G["GroupLootFrame" .. i]
-      local link = (f and f:IsShown() and f.rollID) and GetLootRollItemLink(f.rollID) or nil
-      BadgeButton(f, link, f and (f.IconFrame or _G["GroupLootFrame" .. i .. "IconFrame"]), nil, "roll")
-    end
-  end)
+-- Classic clients open a roll through GroupLootFrame_OpenNewFrame; retail and
+-- Forever run the newer loot UI, where the same step is
+-- GroupLootContainer_OpenNewFrame - and a queued roll that waited for a free
+-- frame comes back through it too. Whichever the client has is hooked.
+function ns.BadgeLootRolls()
+  for i = 1, (NUM_GROUP_LOOT_FRAMES or 4) do
+    local f = _G["GroupLootFrame" .. i]
+    local link = (f and f:IsShown() and f.rollID) and GetLootRollItemLink(f.rollID) or nil
+    BadgeButton(f, link, f and (f.IconFrame or _G["GroupLootFrame" .. i .. "IconFrame"]), nil, "roll")
+  end
+end
+for _, opener in ipairs({ "GroupLootFrame_OpenNewFrame", "GroupLootContainer_OpenNewFrame" }) do
+  if type(_G[opener]) == "function" then hooksecurefunc(opener, ns.BadgeLootRolls) end
 end
 
 -- CRAFTING. Standing at the anvil with the mats in your bags is a decision,
@@ -5879,6 +5890,200 @@ do
   end
   for i = 1, 13 do HookModernBag(_G["ContainerFrame" .. i]) end
   HookModernBag(rawget(_G, "ContainerFrameCombinedBags"))
+end
+
+------------------------------------------------------------------------
+-- 1.3.0: the badge in more places. Every one of them goes through BadgeButton
+-- or BadgeContainerButton, so it asks bagUpgradePct - the same number, floor and
+-- steps as the tooltip line - and obeys the same switches.
+------------------------------------------------------------------------
+-- QUEST LOG on TBC, Era and Forever. Talking to the NPC goes through
+-- QuestInfo_Display (above), but these clients draw the quest LOG's rewards on
+-- their own buttons, QuestLogItem1-10, through QuestFrameItems_Update("QuestLog").
+-- A spell reward borrows one of those buttons and keeps the last quest's .type,
+-- so it is skipped by its rewardType rather than trusted to have no link.
+if type(QuestFrameItems_Update) == "function" then
+  hooksecurefunc("QuestFrameItems_Update", function(questState)
+    if questState ~= "QuestLog" then return end
+    for i = 1, (MAX_NUM_ITEMS or 10) do
+      local btn = _G["QuestLogItem" .. i]
+      local link
+      if btn and btn:IsShown() and btn.type and btn.GetID
+         and btn.rewardType ~= "spell" and btn.rewardType ~= "currency" then
+        link = GetQuestLogItemLink(btn.type, btn:GetID())
+      end
+      BadgeButton(btn, link, btn and (_G["QuestLogItem" .. i .. "IconTexture"] or btn), nil, "quest")
+    end
+  end)
+end
+
+-- Retail's own windows load on demand, so they are hooked when they arrive.
+-- Called from the event handler on every ADDON_LOADED; each part runs once.
+function ns.SetupLoadOnDemandBadges()
+  -- REWARD CHOICES (retail): "pick one" windows that hand out gear. The option
+  -- frames come from pools, so the hook goes on the mixin before the first one
+  -- is made - every frame made after copies the hooked Setup.
+  local pc = rawget(_G, "PlayerChoiceBaseOptionItemRewardMixin")
+  if not ns.choiceHooked and type(pc) == "table" and type(pc.Setup) == "function" then
+    ns.choiceHooked = true
+    local function badgeChoice(self, info)
+      local btn = self and self.itemButton
+      if not btn then return end
+      local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+      local link = btn.itemLink or (info and info.itemId and select(2, getInfo(info.itemId)))
+      BadgeButton(btn, link, btn.icon or btn.Icon or btn, nil, "quest")
+      return link
+    end
+    hooksecurefunc(pc, "Setup", function(self, info)
+      -- The item is often not cached the instant the window opens; one later
+      -- pass catches it, like the quest window above.
+      if not badgeChoice(self, info) then C_Timer.After(0.3, function() badgeChoice(self, info) end) end
+    end)
+  end
+
+  -- GREAT VAULT (retail). Each of the nine slots has one ItemFrame that shows
+  -- the piece on offer once the vault has rolled it. SetDisplayedItem runs when
+  -- the item data is in; its copy on each frame is what Blizzard calls, so each
+  -- frame is hooked on its own. A locked slot hides its ItemFrame, and the badge
+  -- goes with it.
+  local wf = rawget(_G, "WeeklyRewardsFrame")
+  if not ns.vaultHooked and wf and type(wf.Activities) == "table"
+     and C_WeeklyRewards and C_WeeklyRewards.GetItemHyperlink then
+    ns.vaultHooked = true
+    local function badgeVault(item)
+      local id = item.displayedItemDBID
+      local link = (id and item:IsShown()) and C_WeeklyRewards.GetItemHyperlink(id) or nil
+      BadgeButton(item, link, item.Icon or item, nil, "vault")
+    end
+    for _, act in ipairs(wf.Activities) do
+      local item = act.ItemFrame
+      if item and type(item.SetDisplayedItem) == "function" then
+        hooksecurefunc(item, "SetDisplayedItem", badgeVault)
+      end
+    end
+  end
+end
+
+-- BAG ADDONS beyond Baganator: ElvUI, AdiBags, ArkInventory and BetterBags. Each
+-- is reached only through what it offers other addons (a method, a message, its
+-- API table); a missing addon, or a version without that route, just means no
+-- badge there. Their badges belong to the "Bags" switch like every other bag.
+-- Like Baganator, an error in here must never take someone's bags down, so
+-- every call runs in a pcall and says so once.
+function ns.BadgeBagAddonButton(btn, link, who)
+  if not btn then return end
+  local ok, err = pcall(BadgeContainerButton, btn, link)
+  if not ok and not UI.bagAddonErr then
+    UI.bagAddonErr = true
+    print("|cffffd100StatCap|r: badge skipped in " .. who .. " (" .. tostring(err) .. ")")
+  end
+end
+
+function ns.SetupBagAddonBadges()
+  local done = UI.bagAddonsDone or {}
+  UI.bagAddonsDone = done
+  local LS = rawget(_G, "LibStub")
+  local AceAddon = LS and LS("AceAddon-3.0", true)
+
+  -- ElvUI: B:UpdateSlot(frame, bagID, slotID) draws every slot - bags, bank and
+  -- warband alike - and sets slot.itemLink (nil for an empty slot).
+  local elv = rawget(_G, "ElvUI")
+  if not done.elvui and type(elv) == "table" and type(elv[1]) == "table" and elv[1].GetModule then
+    local ok, B = pcall(elv[1].GetModule, elv[1], "Bags", true)
+    if ok and type(B) == "table" and type(B.UpdateSlot) == "function" then
+      done.elvui = true
+      hooksecurefunc(B, "UpdateSlot", function(_, frame, bagID, slotID)
+        local bag = frame and frame.Bags and frame.Bags[bagID]
+        local slot = bag and bag[slotID]
+        if slot then ns.BadgeBagAddonButton(slot, slot.itemLink, "ElvUI") end
+      end)
+    end
+  end
+
+  -- AdiBags: every button sends AdiBags_UpdateButton(button) when it is drawn;
+  -- the buttons are pooled, so a released one drops its badge. AdiBags carries
+  -- its own copy of the message library, so we register through its own
+  -- RegisterMessage, with our table as the listener.
+  local adi = rawget(_G, "AdiBags")
+  if not adi and AceAddon then
+    local ok, a = pcall(AceAddon.GetAddon, AceAddon, "AdiBags", true)
+    adi = ok and a or nil
+  end
+  if not done.adibags and type(adi) == "table" and type(adi.RegisterMessage) == "function" then
+    local listener = {}
+    local ok = pcall(adi.RegisterMessage, listener, "AdiBags_UpdateButton", function(_, button)
+      if button then ns.BadgeBagAddonButton(button, button.hasItem and button.itemLink or nil, "AdiBags") end
+    end)
+    if ok then
+      done.adibags = true
+      pcall(adi.RegisterMessage, listener, "AdiBags_ReleaseButton", function(_, button)
+        if button and button.scBadge then HideBadge(button.scBadge) end
+      end)
+    end
+  end
+
+  -- ArkInventory: ArkInventory.API.ItemFrameUpdated(button) runs whenever a
+  -- button's content changes, and ItemFrameItemTableGet(button).h is its link.
+  -- Another character's bags (offline) are not yours to upgrade, so no badge.
+  local ark = rawget(_G, "ArkInventory")
+  local api = type(ark) == "table" and ark.API
+  if not done.ark and type(api) == "table" and type(api.ItemFrameUpdated) == "function"
+     and type(api.ItemFrameItemTableGet) == "function" then
+    done.ark = true
+    local function badgeArk(button)
+      if not button then return end
+      local ok, data = pcall(api.ItemFrameItemTableGet, button)
+      local link = ok and type(data) == "table" and data.h or nil
+      if link and data.loc_id and type(api.LocationIsOffline) == "function" then
+        local ok2, off = pcall(api.LocationIsOffline, data.loc_id)
+        if ok2 and off then link = nil end
+      end
+      ns.BadgeBagAddonButton(button, link, "ArkInventory")
+    end
+    hooksecurefunc(api, "ItemFrameUpdated", badgeArk)
+    -- Buttons drawn before we got here get their badge now, not at the next change.
+    if type(api.ItemFrameLoadedIterate) == "function" then
+      pcall(function() for _, button in api.ItemFrameLoadedIterate() do badgeArk(button) end end)
+    end
+  end
+
+  -- BetterBags: its Events module sends item/Updated for every drawn button -
+  -- including free-slot buttons, which carry no item - and item/Clearing when a
+  -- pooled button is wiped. The arguments are found by shape (the item object
+  -- has GetItemData; the button follows it), so a context argument added in
+  -- front, as newer versions do, does not throw them off.
+  if not done.betterbags and AceAddon then
+    local ok, bb = pcall(AceAddon.GetAddon, AceAddon, "BetterBags", true)
+    local okE, events = false, nil
+    if ok and type(bb) == "table" and type(bb.GetModule) == "function" then
+      okE, events = pcall(bb.GetModule, bb, "Events", true)
+    end
+    if okE and type(events) == "table" and type(events.RegisterMessage) == "function" then
+      local function itemAndButton(...)
+        for i = 1, select("#", ...) do
+          local v = select(i, ...)
+          if type(v) == "table" and type(v.GetItemData) == "function" then
+            return v, (select(i + 1, ...))
+          end
+        end
+      end
+      local okR = pcall(events.RegisterMessage, events, "item/Updated", function(...)
+        local item, button = itemAndButton(...)
+        if not (item and button) then return end
+        local okD, d = pcall(item.GetItemData, item)
+        local link = okD and type(d) == "table" and not d.isItemEmpty and not item.isFreeSlot
+          and d.itemInfo and d.itemInfo.itemLink or nil
+        ns.BadgeBagAddonButton(button, link, "BetterBags")
+      end)
+      if okR then
+        done.betterbags = true
+        pcall(events.RegisterMessage, events, "item/Clearing", function(...)
+          local _, button = itemAndButton(...)
+          if button and button.scBadge then HideBadge(button.scBadge) end
+        end)
+      end
+    end
+  end
 end
 
 ------------------------------------------------------------------------
@@ -6361,9 +6566,15 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     Refresh()
     SetupBaganatorBadge()
     atlasHooked = SetupAtlasLootBadges()
+    ns.SetupBagAddonBadges()
+    ns.SetupLoadOnDemandBadges()
   elseif UI.frame then
     SetupBaganatorBadge()   -- retry until Baganator's API is available
     if not atlasHooked then atlasHooked = SetupAtlasLootBadges() end
+    if event == "ADDON_LOADED" then   -- a bag addon or one of Blizzard's own windows arrived
+      ns.SetupBagAddonBadges()
+      ns.SetupLoadOnDemandBadges()
+    end
     ScheduleRefresh()
   end
 end)
