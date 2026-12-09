@@ -422,6 +422,12 @@ EN_WORDS = [
     ("+# Mana restored per 5 seconds", "mp5"),
     ("Mana Regen # per 5 sec", "mp5"),
     ("+# Mana Regen", "mp5"),
+    # old abbreviated enchantments, a stat and fire resistance ("+10/14 STR/FR")
+    ("+#/14 STR/FR", "strength"),
+    ("+#/14 STA/FR", "stamina"),
+    ("+#/14 AGI/FR", "agility"),
+    ("+#/14 INT/FR", "intellect"),
+    ("+#/14 SPI/FR", "spirit"),
 ]
 
 
@@ -470,6 +476,10 @@ def specific(w, stat):
     """A piece's wording may start with its number when its other words pin it down: a mana line
     that keeps its "5" ("# маны каждые 5 секунд"). Any other "# ..." would read a number anywhere."""
     return stat == "mp5" and re.search(r"(?<!\d)5(?!\d)", w) is not None
+
+
+def nums(x):
+    return sorted(re.findall(r"\d+", x or ""))
 
 
 # what joins the parts of one enchantment name, in the nine languages ("/", "und", "и", "和", ...), and
@@ -529,9 +539,13 @@ def enchant_lines(gs, enchants):
             # a piece keeps no other number ("+# sanación +11 daño de hechizos" is two stats, not one)
             if en_nums is not None and re.findall(r"\d+", w) not in ([], ["5"] if stat == "mp5" else []):
                 return None
-            return None if (w == "#" or "%" in w) else w
+            # "%" says percent, not rating - but a piece whose number English reads as the same stat is
+            # that stat however it is written (ptBR "+14% Taxa de Acerto Crítico de Feitiço" is 14 rating)
+            if not re.search(r"[^\s\d#+\-%.,/()]", w):
+                return None        # no words at all ("+#")
+            return None if ("%" in w and en_nums is None) else w
 
-        words = {}
+        words, signless, added = {}, [], set()
         for i, t in truth.items():
             w = None
             if len(t) == 1:
@@ -554,6 +568,18 @@ def enchant_lines(gs, enchants):
                         w = word_of(i, v, stat, has[0], [str(int(v))] + (["5"] if stat == "mp5" else []))
                         if w and (not w.startswith("#") or specific(w, stat)):
                             words.setdefault(w, set()).add(stat)
+                            added.add(i)
+                        elif w:
+                            signless.append((w, stat))
+            if len(t) == 1 and not w and i not in added and nums(names.get(i)) == nums(en[i]):
+                # One stat and English's other numbers as words, where nothing above fits: "+10/14 FOR/RF"
+                # is "+#/14 FOR/RF" (14 is the fire resistance, which is not counted)
+                stat, v = next(iter(t.items()))
+                ln = names.get(i) or ""
+                if len(re.findall(r"(?<!\d)%d(?!\d)" % v, ln)) == 1:
+                    w = re.sub(r"(?<!\d)%d(?!\d)" % v, "#", ln)
+                    if not w.startswith("#") and "%" not in w:
+                        words.setdefault(w, set()).add(stat)
         # 5 mana per 5 seconds: the value is the 5 standing where this language's other mana wordings
         # have their number - the same words before it and the same word after it, a leading "+" aside
         # ("5 de maná cada 5 s" is "+# de maná cada 5 s" without the sign; "5 ед. маны каждые 5 сек." is
@@ -568,16 +594,18 @@ def enchant_lines(gs, enchants):
                 c = ln[:m.start()] + "#" + ln[m.end():]
                 if shape(c) in mana:
                     words.setdefault(c, set()).add("mp5")
-        # Two stats with the same number ("+1 de agilidad / +1 de aguante"): the pieces this language's
-        # wordings already read are theirs, and the one piece left is the one stat left.
+        # Two stats with the same number ("+1 de agilidad / +1 de aguante"): the pieces this language
+        # already reads (its game texts and the wordings so far) are theirs, and the one piece left is the
+        # one stat left.
+        p0 = parser(gs[loc], loc, [(x, next(iter(st))) for x, st in words.items() if len(st) == 1])
         for i, t in truth.items():
             if len(t) < 2 or len(set(t.values())) == len(t):
                 continue
             left, rest = dict(t), []
             for x in name_pieces(names.get(i) or ""):
-                st = words.get(re.sub(r"(?<!\d)\d+(?!\d)", "#", x))
-                if st and len(st) == 1 and next(iter(st)) in left and str(left[next(iter(st))]) in re.findall(r"\d+", x):
-                    left.pop(next(iter(st)))
+                r = p0(x)
+                if len(r) == 1 and next(iter(r)) in left and left[next(iter(r))] == next(iter(r.values())):
+                    left.pop(next(iter(r)))
                 else:
                     rest.append(x)
             if len(left) == 1 and len(rest) == 1:
@@ -585,6 +613,13 @@ def enchant_lines(gs, enchants):
                 w = word_of(i, v, stat, rest[0], [str(int(v))] + (["5"] if stat == "mp5" else []))
                 if w and (not w.startswith("#") or specific(w, stat)):
                     words.setdefault(w, set()).add(stat)
+                elif w:
+                    signless.append((w, stat))
+        # A piece that starts with its number ("+18 Zaubermacht und 10 Kritische Zaubertrefferwertung"):
+        # kept where this language has the same words with a sign for the same stat
+        for w, stat in signless:
+            if words.get("+" + w) == {stat}:
+                words.setdefault(w, set()).add(stat)
         # a wording two stats share says nothing
         lines = sorted(((w, s.pop()) for w, s in words.items() if len(s) == 1), key=lambda x: (x[1], x[0]))
         # Wordings of what English reads as nothing, where this language would read something: they
@@ -593,12 +628,22 @@ def enchant_lines(gs, enchants):
         p = parser(gs[loc], loc, lines)
         known = {w for w, _ in lines}
         for i, t in truth.items():
-            nums = re.findall(r"\d+", en[i])
-            if not t and len(nums) == 1 and p(names.get(i) or ""):
-                w = word_of(i, int(nums[0]))
+            en_n = re.findall(r"\d+", en[i])
+            if not t and len(en_n) == 1 and p(names.get(i) or ""):
+                w = word_of(i, int(en_n[0]))
                 if w and w not in known:
                     known.add(w)
                     lines.append((w, ""))
+            elif t and nums(names.get(i)) == nums(en[i]):
+                # ... and a piece whose number English does not read, in a name that carries English's
+                # numbers: "+24 à la puissance d'attaque à distance" (ranged), "지능 +2%" (percent)
+                for x in name_pieces(names.get(i) or ""):
+                    n = re.findall(r"\d+", x)
+                    if len(n) == 1 and int(n[0]) not in t.values() and p(x):
+                        w = re.sub(r"(?<!\d)%s(?!\d)" % n[0], "#", x)
+                        if not w.startswith("#") and w not in known:
+                            known.add(w)
+                            lines.append((w, ""))
         lines.sort(key=lambda x: (x[1], x[0]))
         # drop the wordings that make this language read an enchantment wrong, worst first, while
         # a wording reads more enchantments wrong than right
