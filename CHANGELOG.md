@@ -5,6 +5,8 @@
 
 # StatCap 1.3.0
 
+*9 December 2026*
+
 ## Upgrade lines and bag badges on Classic Era and Mists
 
 Classic Era and Mists of Pandaria now judge items too: the upgrade line on item tooltips and
