@@ -654,6 +654,7 @@ D.ENCHANT_LINES = {
     { "+# intelecto", "intellect" },
     { "+# intelecto y prob. de restaurar maná al lanzar hechizo", "intellect" },
     { "Intelecto +#", "intellect" },
+    { "# de maná cada 5 s", "mp5" },
     { "# maná cada 5 s", "mp5" },
     { "+# de maná cada 5 s", "mp5" },
     { "+# maná cada 5 s", "mp5" },

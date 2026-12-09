@@ -500,11 +500,17 @@ def enchant_lines(gs, enchants):
     out, report = {}, []
     for loc in LOCALES:
         names = enchants[loc]
+        fives = []
 
         def word_of(i, v, stat=None, ln=None, en_nums=None):
             """the name in this language (or the piece ln of it) with the one number v as "#", or None.
             Mana per 5 seconds keeps its "5" as words: "+1 mana every 5 sec." is "Alle 5 Sek. # Mana"."""
             ln = names.get(i) or "" if ln is None else ln
+            if stat == "mp5" and v == 5:
+                # "5 de maná cada 5 s": which 5 is the value is settled below, by the other mana names
+                if re.findall(r"\d+", ln) == ["5", "5"]:
+                    fives.append(ln)
+                return None
             nums = re.findall(r"\d+", en[i]) if en_nums is None else en_nums
             if stat == "mp5" and v != 5:
                 nums = [n for n in nums if n != "5"]
@@ -538,6 +544,16 @@ def enchant_lines(gs, enchants):
                         w = word_of(i, v, stat, has[0], [str(int(v))] + (["5"] if stat == "mp5" else []))
                         if w and not w.startswith("#"):
                             words.setdefault(w, set()).add(stat)
+        # 5 mana per 5 seconds: the value is the 5 standing where this language's other mana wordings
+        # have their number, a leading "+" aside ("5 de maná cada 5 s" is "+# de maná cada 5 s" without
+        # the sign, so "# de maná cada 5 s")
+        shape = lambda x: re.sub(r"\s+", " ", x.replace("+", "")).strip()
+        mana = {shape(x) for x, st in words.items() if st == {"mp5"}}
+        for ln in fives:
+            for m in re.finditer(r"(?<!\d)5(?!\d)", ln):
+                c = ln[:m.start()] + "#" + ln[m.end():]
+                if shape(c) in mana:
+                    words.setdefault(c, set()).add("mp5")
         # a wording two stats share says nothing
         lines = sorted(((w, s.pop()) for w, s in words.items() if len(s) == 1), key=lambda x: (x[1], x[0]))
         # Wordings of what English reads as nothing, where this language would read something: they
