@@ -466,8 +466,9 @@ def en_lines(gs, enchants):
     return list(EN_WORDS), gained, report
 
 
-# what joins the parts of one enchantment name, in the nine languages ("/", "und", "и", "和", ...)
-JOINS = re.compile(r"\s*(?:/|,|，|、|&|和|及|\s(?:and|und|et|y|e|и)\s)\s*")
+# what joins the parts of one enchantment name, in the nine languages ("/", "und", "и", "和", ...), and
+# the space before a loose sign ("+4 sanación + 2 daño con hechizos")
+JOINS = re.compile(r"\s*(?:/|,|，|、|&|和|及|\s(?:and|und|et|y|e|и)\s|\s(?=\+\s\d))\s*")
 
 
 def name_pieces(name):
@@ -540,6 +541,9 @@ def enchant_lines(gs, enchants):
                 pieces = name_pieces(names.get(i) or "")
                 for stat, v in t.items():
                     has = [x for x in pieces if re.search(r"(?<!\d)%d(?!\d)" % v, x)]
+                    if len(has) > 1 and stat != "mp5" and t.get("mp5", v) != v:
+                        # "... +5 y 2 maná cada 5 s": the 5 of the mana piece is its seconds
+                        has = [x for x in has if not re.search(r"(?<!\d)%d(?!\d)" % t["mp5"], x)]
                     if len(has) == 1:
                         w = word_of(i, v, stat, has[0], [str(int(v))] + (["5"] if stat == "mp5" else []))
                         if w and not w.startswith("#"):
@@ -554,6 +558,23 @@ def enchant_lines(gs, enchants):
                 c = ln[:m.start()] + "#" + ln[m.end():]
                 if shape(c) in mana:
                     words.setdefault(c, set()).add("mp5")
+        # Two stats with the same number ("+1 de agilidad / +1 de aguante"): the pieces this language's
+        # wordings already read are theirs, and the one piece left is the one stat left.
+        for i, t in truth.items():
+            if len(t) < 2 or len(set(t.values())) == len(t):
+                continue
+            left, rest = dict(t), []
+            for x in name_pieces(names.get(i) or ""):
+                st = words.get(re.sub(r"(?<!\d)\d+(?!\d)", "#", x))
+                if st and len(st) == 1 and next(iter(st)) in left and str(left[next(iter(st))]) in re.findall(r"\d+", x):
+                    left.pop(next(iter(st)))
+                else:
+                    rest.append(x)
+            if len(left) == 1 and len(rest) == 1:
+                stat, v = next(iter(left.items()))
+                w = word_of(i, v, stat, rest[0], [str(int(v))] + (["5"] if stat == "mp5" else []))
+                if w and not w.startswith("#"):
+                    words.setdefault(w, set()).add(stat)
         # a wording two stats share says nothing
         lines = sorted(((w, s.pop()) for w, s in words.items() if len(s) == 1), key=lambda x: (x[1], x[0]))
         # Wordings of what English reads as nothing, where this language would read something: they
