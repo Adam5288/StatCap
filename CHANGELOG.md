@@ -14,8 +14,8 @@ lines, since its runes change what each spec wants.
 
 ## The upgrade badge in more places
 
-The badge now shows on group loot rolls on Retail and Forever, in the quest log on TBC, Classic
-Era and Forever, in reward choice windows and on the Great Vault on Retail, and in the bags of
+The badge now shows on group loot rolls on Retail and Forever, in the quest log on TBC and
+Classic Era, in reward choice windows and on the Great Vault on Retail, and in the bags of
 ElvUI, AdiBags, ArkInventory and BetterBags. The Great Vault has a switch of its own; the bag
 add-ons follow the Bags switch.
 
