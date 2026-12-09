@@ -3250,8 +3250,12 @@ do
   }
   -- A weapon's damage per second, in the same units: one DPS is fourteen attack power, which
   -- is seven points of a primary stat. Weapon damage heads every melee and hunter list in
-  -- Forever's own guides (Icy Veins, Sep 2026).
+  -- Forever's own guides (Icy Veins, Sep 2026). Pawn's Forever scales put it at 6 to 6.5.
   local DPS_BUDGET = 7
+  -- A Classic Era hunter's bow, though: Pawn's Classic scales (from Wowhead) give a hunter's
+  -- ranged DPS 2.4 to 2.6 points of Agility, not seven - most of the shot is not the bow. At
+  -- seven a bow outweighed everything else a hunter wears (checked 9 Dec 2026).
+  local DPS_BUDGET_ERA_RANGED = 2.5
   local KEYS = {
     ITEM_MOD_STRENGTH_SHORT = "Strength", ITEM_MOD_AGILITY_SHORT = "Agility",
     ITEM_MOD_STAMINA_SHORT = "Stamina", ITEM_MOD_INTELLECT_SHORT = "Intellect",
@@ -3375,7 +3379,8 @@ do
     local melee = (sd.attack == "melee" or hybrid) and MELEE_WEAPONS[loc]
     local ranged = (sd.attack == "ranged" or hybrid) and RANGED_WEAPONS[loc]
     if s.dps and (melee or ranged) then
-      score = score + s.dps * DPS_BUDGET * (offhand and 0.5 or 1) * ((hybrid and ranged) and 0.5 or 1)
+      local per = (ns.ERA and ranged and not hybrid) and DPS_BUDGET_ERA_RANGED or DPS_BUDGET
+      score = score + s.dps * per * (offhand and 0.5 or 1) * ((hybrid and ranged) and 0.5 or 1)
     end
     return score
   end
@@ -3964,7 +3969,8 @@ end
 --  * ratings - hit, expertise, crit, haste, mastery, dodge, parry - read off GetItemStats.
 --    One point of rating costs an item what one point of a primary costs; stamina comes at
 --    one and a half to the point, so a point of it counts two thirds. Spell power counts as
---    intellect, and a weapon's DPS as seven points of the primary (fourteen attack power).
+--    intellect. A weapon's DPS counts as so many points of the primary as the spec gets out of
+--    it (Whole.MISTS_WDPS), not as the fourteen attack power a point buys on a single swing.
 --  * hit and expertise are worth their place on the list up to the cap the panel shows and
 --    next to nothing past it - a twentieth, as on TBC; a fifth for a dual-wielder, whose
 --    white swings keep missing longer. Counted in rating from the character's own distance
@@ -3994,7 +4000,26 @@ Whole.MISTS_KEYS = {
   ITEM_MOD_SPELL_POWER_SHORT = "Spell Power",
 }
 Whole.MISTS_BUDGET = { Stamina = 2 / 3 }    -- every other stat: one point is one point
-Whole.MISTS_DPS = 7                           -- one weapon DPS = 14 attack power = 7 primary
+-- One point of weapon DPS, in points of the primary stat, by spec. From the shipped EP presets
+-- of WoWSims MoP (the Mists Classic simulator, phase 5: ui/specs/*/presets/ep) and Pawn's Mists
+-- scales (from Wowhead), which agree within about 0.3 where both list it; checked 9 Dec 2026.
+-- Seven (14 attack power on one swing, the Classic rule) made a Beast Mastery hunter's bow 65% of
+-- the whole character: a heroic bow read +8.4% and a heroic belt 0.3%. A pet, bleeds and
+-- attack-power spells take most of a hunter's damage off the bow, so it is 0.75 there.
+-- [1]: a two-hander, a ranged weapon or the main hand; oneHand: a one-hander in the main hand
+-- where the spec plays either; oh: the off hand's share of the main hand's weight (else half).
+Whole.MISTS_WDPS = {
+  ["HUNTER/Beast Mastery"] = { 0.75 }, ["HUNTER/Marksmanship"] = { 1.8 }, ["HUNTER/Survival"] = { 0.7 },
+  ["ROGUE/Assassination"] = { 1.4, oh = 0.2 }, ["ROGUE/Combat"] = { 1.4, oh = 0.27 },
+  ["ROGUE/Subtlety"] = { 1.4, oh = 0.18 },
+  ["DRUID/Feral"] = { 0.75 }, ["MONK/Windwalker"] = { 2.4, oh = 0.5 },
+  ["SHAMAN/Enhancement"] = { 0.8, oh = 0.85 },
+  ["WARRIOR/Arms"] = { 3.6 }, ["WARRIOR/Fury"] = { 2.4, oh = 0.55 },
+  ["PALADIN/Retribution"] = { 1.8 },
+  ["DEATHKNIGHT/Frost"] = { 3.0, oneHand = 1.6, oh = 0.48 }, ["DEATHKNIGHT/Unholy"] = { 0.7 },
+}
+Whole.MISTS_WDPS_TANK = { 1.0 }      -- no source lists a tank's weapon DPS: an estimate, one primary point
+Whole.MISTS_WDPS_OTHER = { 1.5 }     -- a melee or ranged spec the table does not name
 Whole.MISTS_PRIMARY = { "Strength", "Agility", "Stamina", "Intellect", "Spirit" }   -- UnitStat's order
 
 -- Everything one item gives: { [stat name] = amount, dps = n }
@@ -4090,7 +4115,10 @@ function Whole.mistsScore(ctx, link, st, offhand)
   local melee = ctx.sd.attack == "melee" and MELEE_WEAPONS[loc]
   local ranged = ctx.sd.attack == "ranged" and RANGED_WEAPONS[loc]
   if st.dps and (melee or ranged) then
-    score = score + st.dps * Whole.MISTS_DPS * (w[ctx.sd.primary] or 0.1) * (offhand and 0.5 or 1)
+    local k = Whole.MISTS_WDPS[ctx.class .. "/" .. tostring(ctx.spec)]
+      or (ctx.sd.role == "TANK" and Whole.MISTS_WDPS_TANK) or Whole.MISTS_WDPS_OTHER
+    local per = (loc ~= "INVTYPE_2HWEAPON" and not ranged and k.oneHand) or k[1]
+    score = score + st.dps * per * (w[ctx.sd.primary] or 0.1) * (offhand and (k.oh or 0.5) or 1)
   end
   return score
 end
