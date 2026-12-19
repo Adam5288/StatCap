@@ -59,9 +59,9 @@ TREES = {
 #
 # Rules: a row is a stat name the engine knows. SCORED are the names its item scorer counts
 # on an item (priced in BUDGET in StatCap.lua and read off the item); SHOWN_ONLY are ranked by
-# the guides but counted on no item yet - the row is there so the order is true, and the panel
-# prints your own number next to it. Spell Piercing is Forever's name for spell penetration
-# (its character sheet and item texts say so); the Classic name is priced but read off no item.
+# the guides but counted on no item - none since 19 Dec 2026, when expertise, haste and spell
+# penetration were read off items too. Spell Piercing is Forever's name for spell penetration
+# (its character sheet and item texts say so): the row weighs what an item's penetration counts.
 # No cap number goes in here (the bars read the caps from the game's own text), no talent
 # name and no site name: the notes are read by players.
 #
@@ -82,8 +82,9 @@ SCORED = {
     "Strength", "Agility", "Stamina", "Intellect", "Spirit", "Attack Power", "Hit", "Crit",
     "Spell Hit", "Spell Crit", "Spell Damage", "Healing Power", "MP5", "Armor", "Defense",
     "Dodge", "Parry", "Block", "Block Value",
+    "Expertise", "Haste", "Spell Haste", "Spell Piercing",
 }
-SHOWN_ONLY = {"Expertise", "Haste", "Spell Haste", "Spell Piercing"}
+SHOWN_ONLY = set()
 
 SOURCE = "Stat priority: Forever's launch guides, read 5 Nov 2026."
 # Every launch guide says this about its own level-60 list.
@@ -416,7 +417,8 @@ F.talentSpell = {''')
 -- 5 Nov 2026, and 9 Dec 2026 where the source line says so). Same shape as Era's spec
 -- entries; only the fields given here replace Era's. A tree with nothing but a source line
 -- keeps Era's list as a stand-in, and the panel says so.
--- Expertise, Haste, Spell Haste and Spell Piercing are rows no item is counted for yet.''')
+-- Every row is a stat an item is counted for (Expertise, Haste, Spell Haste and Spell Piercing
+-- since 19 Dec 2026).''')
     out.extend(spec_lines())
     out.append("")
 

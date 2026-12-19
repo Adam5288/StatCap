@@ -3247,6 +3247,13 @@ do
     ["Spell Damage"] = 0.86, ["Healing Power"] = 0.45, MP5 = 2.5, Armor = 0.03,
     Defense = 1.5, Dodge = 12, Parry = 15, Block = 5, ["Block Value"] = 0.65,
     ["Spell Penetration"] = 0.5,
+    -- Read since 19 Dec 2026 (CoachProbe/unread_lines.py: they were on items and in the lists,
+    -- and counted nothing). Expertise and haste per 1%, at what the usual Classic scales give
+    -- them against hit; weapon skill per point, two-fifths of 1% hit.
+    Expertise = 9.4, Haste = 8, ["Spell Haste"] = 8, ["Weapon Skill"] = 4,
+    ["Ranged Attack Power"] = 0.5, ["Feral Attack Power"] = 0.5,
+    ["Fire Damage"] = 0.86, ["Frost Damage"] = 0.86, ["Arcane Damage"] = 0.86,
+    ["Shadow Damage"] = 0.86, ["Nature Damage"] = 0.86, ["Holy Damage"] = 0.86,
   }
   -- A weapon's damage per second, in the same units: one DPS is fourteen attack power, which
   -- is seven points of a primary stat. Weapon damage heads every melee and hunter list in
@@ -3264,6 +3271,8 @@ do
     ITEM_MOD_POWER_REGEN0_SHORT = "MP5", ITEM_MOD_MANA_REGENERATION_SHORT = "MP5",
     ITEM_MOD_BLOCK_VALUE_SHORT = "Block Value", ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = "Defense",
     RESISTANCE0_NAME = "Armor",
+    ITEM_MOD_RANGED_ATTACK_POWER_SHORT = "Ranged Attack Power", ITEM_MOD_FERAL_ATTACK_POWER_SHORT = "Feral Attack Power",
+    ITEM_MOD_SPELL_PENETRATION_SHORT = "Spell Penetration",
   }
   -- The chances an item gives are read off its tooltip, where the game says them in percent
   -- ("Equip: Improves your chance to hit by 1%."); the item-stats call did not show one on
@@ -3276,6 +3285,9 @@ do
     { "increases your chance to dodge an attack by (%d+)%%", "Dodge" },
     { "increases your chance to parry an attack by (%d+)%%", "Parry" },
     { "increases your chance to block attacks with a shield by (%d+)%%", "Block" },
+    -- Forever's own (read off its tooltips, 19 Dec 2026): expertise, and one haste for both
+    { "reduces chance to be dodged or parried by (%d+)%%", "Expertise" },
+    { "increases your attack speed and casting speed by (%d+)%%", "hastes" },
   }
   -- Used only when the item-stats call has none of these
   local FALLBACK = {
@@ -3283,6 +3295,33 @@ do
     { "increases healing done by spells and effects by up to (%d+)", "Healing Power" },
     { "restores (%d+) mana per 5 sec", "MP5" },
     { "increased defense %+(%d+)", "Defense" },
+    -- 19 Dec 2026: lines that sat on items and counted nothing (CoachProbe/unread_lines.py)
+    { "%+(%d+) ranged attack power", "Ranged Attack Power" },
+    { "%+(%d+) attack power in cat, bear, and dire bear forms only", "Feral Attack Power" },
+    { "decreases the magical resistances of your spell targets by (%d+)", "Spell Penetration" },
+    { "your spells pierce (%d+) magical resistance", "Spell Penetration" },
+    { "increases damage done by fire spells and effects by up to (%d+)", "Fire Damage" },
+    { "increases damage done by frost spells and effects by up to (%d+)", "Frost Damage" },
+    { "increases damage done by arcane spells and effects by up to (%d+)", "Arcane Damage" },
+    { "increases damage done by shadow spells and effects by up to (%d+)", "Shadow Damage" },
+    { "increases damage done by nature spells and effects by up to (%d+)", "Nature Damage" },
+    { "increases damage done by holy spells and effects by up to (%d+)", "Holy Damage" },
+  }
+  -- Weapon skill (Classic Era's "Equip: Increased Swords +5."): it counts for the weapon type the
+  -- character fights with. English only; longest name first. The number is the weapon subclass.
+  ns.fvSkills = {
+    { "two%-handed swords", 8 }, { "two%-handed axes", 1 }, { "two%-handed maces", 5 },
+    { "swords", 7 }, { "axes", 0 }, { "maces", 4 }, { "daggers", 15 }, { "fist weapons", 13 },
+    { "polearms", 6 }, { "staves", 10 }, { "bows", 2 }, { "guns", 3 }, { "crossbows", 18 },
+  }
+  -- A school's spell damage counts for the specs that cast that school; the rest of a spec's
+  -- damage comes from other schools, so it counts nothing there (a Fire mage's Frost Bolt is a
+  -- rank-one slow). Healers cast no damage school worth counting.
+  ns.fvSchools = {
+    ["MAGE/Arcane"] = { Arcane = true }, ["MAGE/Fire"] = { Fire = true }, ["MAGE/Frost"] = { Frost = true },
+    ["WARLOCK/Affliction"] = { Shadow = true }, ["WARLOCK/Demonology"] = { Shadow = true },
+    ["WARLOCK/Destruction"] = { Shadow = true, Fire = true }, ["PRIEST/Shadow"] = { Shadow = true },
+    ["DRUID/Balance"] = { Nature = true, Arcane = true }, ["SHAMAN/Elemental"] = { Nature = true, Fire = true },
   }
   -- The same lines in the client's own language, read off Blizzard's spell texts for each
   -- language by Tools/gen_locale_data.py (StatCapData_Era.lua). Tried before the English ones.
@@ -3302,6 +3341,9 @@ do
   ns.fvCounted = {}
   for _, name in pairs(KEYS) do ns.fvCounted[name] = true end
   for _, p in ipairs(LINES) do ns.fvCounted[p[2]] = true end
+  ns.fvCounted.Haste, ns.fvCounted["Spell Haste"], ns.fvCounted["Weapon Skill"] = true, true, true
+  ns.fvCounted.hastes = nil
+  ns.fvCounted["Spell Piercing"] = true   -- Forever's name for spell penetration (its lists' row)
   for _, p in ipairs(FALLBACK) do
     if p[2] == "both" then ns.fvCounted["Spell Damage"], ns.fvCounted["Healing Power"] = true, true
     else ns.fvCounted[p[2]] = true end
@@ -3340,7 +3382,16 @@ do
           for _, p in ipairs(LINES) do
             local n = low:match(p[1])
             n = n and tonumber((n:gsub(",", ".")))
-            if n then out[p[2]] = (out[p[2]] or 0) + n; break end
+            if n then
+              if p[2] == "hastes" then   -- one line, both hastes: a spec's list names the one it uses
+                out.Haste, out["Spell Haste"] = (out.Haste or 0) + n, (out["Spell Haste"] or 0) + n
+              else out[p[2]] = (out[p[2]] or 0) + n end
+              break
+            end
+          end
+          for _, sk in ipairs(ns.fvSkills) do
+            local n = tonumber(low:match("increased " .. sk[1] .. " %+(%d+)"))
+            if n then out["Weapon Skill " .. sk[2]] = (out["Weapon Skill " .. sk[2]] or 0) + n; break end
           end
           for _, p in ipairs(FALLBACK) do
             local n = tonumber(low:match(p[1]))
@@ -3359,22 +3410,93 @@ do
     return out
   end
 
+  -- What one point of a stat is worth to this spec: its price and the list weight it takes.
+  -- The stats read since 19 Dec 2026 count only where they do something: ranged attack power
+  -- for a shooter, feral attack power for a cat or a bear, a school's damage for the specs that
+  -- cast it, a weapon skill for the weapon type the character fights with.
+  --
+  -- Attack power a fighting spec's list leaves out still comes from its main stat: it weighs one
+  -- step under Strength or Agility, not 0.1 (a hunter's +20 attack power read as a single point
+  -- of Agility, calib.py 19 Dec 2026). On Classic Era a point of spell damage is worth 1.7 points
+  -- of a primary to a caster (Pawn's nine Classic caster scales put it at 2.2-5.3 Intellect),
+  -- not the 0.86 it costs on an item: at 0.86 a Fire mage's spell-damage pieces read at 0.4 of
+  -- what they are, a Shadow priest's too. Forever's own lists put spell damage near the top and
+  -- read right at 0.86.
+  ns.FV_ERA_SPELL_DAMAGE = 1.7
+  ns.fvApWeight = function(sd, w)
+    if sd.attack ~= "melee" and sd.attack ~= "ranged" and sd.attack ~= "hybrid" then return 0.1 end
+    return math.max(0.1, math.max(w.Strength or 0, w.Agility or 0) - 0.15)
+  end
+  ns.fvPrice = function(name, sd, w, link)
+    local price = BUDGET[name]
+    if price and ns.ERA and name:match("^%a+ Damage$") then
+      price = ns.FV_ERA_SPELL_DAMAGE
+    end
+    if price then
+      if name == "Attack Power" then return price, w[name] or ns.fvApWeight(sd, w) end
+      if name == "Ranged Attack Power" then
+        if sd.attack ~= "ranged" and sd.attack ~= "hybrid" then return nil end
+        return price, w[name] or w["Attack Power"] or ns.fvApWeight(sd, w)
+      elseif name == "Feral Attack Power" then
+        local _, class = UnitClass("player")
+        if class ~= "DRUID" or sd.attack ~= "melee" then return nil end
+        return price, w[name] or w["Attack Power"] or ns.fvApWeight(sd, w)
+      end
+      local school = name:match("^(%a+) Damage$")
+      if school and school ~= "Spell" then
+        if not (sd.school and sd.school[school]) then return nil end
+        return price, w["Spell Damage"] or 0.1
+      end
+      if name == "Spell Penetration" then return price, w[name] or w["Spell Piercing"] or 0.1 end
+      return price, w[name] or 0.1
+    end
+    local sub = tonumber(name:match("^Weapon Skill (%d+)$"))
+    if not sub or sd.attack == "spell" or not sd.attack then return nil end
+    -- the item's own type when it is a weapon, else the weapons the character holds
+    local _, _, _, _, _, classID, own = GetItemInfoInstant(link)
+    local fights = false
+    if classID == 2 then fights = own == sub
+    else
+      for _, slot in ipairs({ 16, 17, 18 }) do
+        local l = GetInventoryItemLink("player", slot)
+        if l and select(7, GetItemInfoInstant(l)) == sub then fights = true end
+      end
+    end
+    if not fights then return nil end
+    return BUDGET["Weapon Skill"], w["Weapon Skill"] or 0.1
+  end
+  -- the school a spec casts rides on its list (ns.ForeverSpec copies it onto Forever's own)
+  for class, cd in pairs((D.era and D.era.classes) or {}) do
+    for spec, sd in pairs(cd.specs or {}) do sd.school = ns.fvSchools[class .. "/" .. spec] end
+  end
+
   local function listWeights(sd)
     local w = {}
     for i, st in ipairs(sd.stats or {}) do w[st] = math.max(0.25, 1 - (i - 1) * 0.15) end
     return w
   end
 
+  -- The chances, priced per 1%. 1% hit makes a character about 1% stronger whatever its size,
+  -- but a fixed price does not shrink with it: a level-20 warrior with about 150 points in all
+  -- read 1% hit as +6% (calib.py, 19 Dec 2026). So 1% costs at most a share of what the
+  -- character has without its chances (ns.ForeverCharTotal works it out): never above 1.5%.
+  ns.fvPct = { Hit = true, Crit = true, ["Spell Hit"] = true, ["Spell Crit"] = true, Dodge = true,
+    Parry = true, Block = true, Expertise = true, Haste = true, ["Spell Haste"] = true }
+  ns.FV_PCT_SHARE = 0.015
+
   -- s: the item's stats, when the caller has read them already. offhand: it sits (or would
   -- sit) in the off hand, which strikes for half damage - its weapon DPS counts half. Counted
   -- in full, a one-hander with +5.6 DPS over the off-hand read BIG (+8% overall) for a level-36
-  -- dual-wielding warrior it makes about 2% stronger (dump, 9 Dec 2026).
-  ns.ForeverItemScore = function(link, sd, equipLoc, s, offhand)
+  -- dual-wielding warrior it makes about 2% stronger (dump, 9 Dec 2026). cap: the most 1% of a
+  -- chance may cost (0 leaves the chances out; nil prices them in full, as the tests ask).
+  ns.ForeverItemScore = function(link, sd, equipLoc, s, offhand, cap)
     local w = listWeights(sd)
     s = s or ns.ForeverItemStats(link)
     local score = 0
     for name, v in pairs(s) do
-      if BUDGET[name] then score = score + v * BUDGET[name] * (w[name] or 0.1) end
+      local price, weight = ns.fvPrice(name, sd, w, link)
+      if price and cap and ns.fvPct[name] then price = math.min(price, cap) end
+      if price then score = score + v * price * weight end
     end
     -- weapon damage counts for the hands the spec fights with. A hybrid (Forever's Survival,
     -- played in melee with the bow beside it) counts both: the melee weapon in full, the bow
@@ -3384,7 +3506,12 @@ do
     local melee = (sd.attack == "melee" or hybrid) and MELEE_WEAPONS[loc]
     local ranged = (sd.attack == "ranged" or hybrid) and RANGED_WEAPONS[loc]
     if s.dps and (melee or ranged) then
+      -- in the units of the spec's main stat: a DPS is worth seven points of Strength (or
+      -- Agility), and Strength counts at its own place in the list. Counted at seven full
+      -- points, a weapon stood for 55-70% of a warrior where the usual scales give it 30-50%,
+      -- and every armor piece read small beside it (calib.py, 19 Dec 2026). Mists does the same.
       local per = (ns.ERA and ranged and not hybrid) and DPS_BUDGET_ERA_RANGED or DPS_BUDGET
+      per = per * math.max(w.Strength or 0.1, w.Agility or 0.1)
       score = score + s.dps * per * (offhand and 0.5 or 1) * ((hybrid and ranged) and 0.5 or 1)
     end
     return score
@@ -3417,12 +3544,13 @@ do
     local c = ns.fvTotal
     if c and c.key == key then return c.total, c.gear, c.own end
     local w = listWeights(sd)
-    local gear, worn = 0, {}
+    local base, worn, items = 0, {}, {}
     for slot = 1, 18 do
       local link = slot ~= 4 and GetInventoryItemLink("player", slot)   -- not the shirt
       if link then
         local s = ns.ForeverItemStats(link)
-        gear = gear + ns.ForeverItemScore(link, sd, nil, s, slot == 17)
+        items[#items + 1] = { link, s, slot == 17 }
+        base = base + ns.ForeverItemScore(link, sd, nil, s, slot == 17, 0)
         for _, stat in ipairs(PRIMARY) do worn[stat] = (worn[stat] or 0) + (s[stat] or 0) end
       end
     end
@@ -3430,7 +3558,11 @@ do
     for i, stat in ipairs(PRIMARY) do
       own = own + math.max(0, eff[i] - (worn[stat] or 0)) * BUDGET[stat] * (w[stat] or 0.1)
     end
-    ns.fvTotal = { key = key, total = gear + own, gear = gear, own = own }
+    -- what 1% of a chance may cost: a share of the character without its chances
+    local cap = ns.FV_PCT_SHARE * (base + own)
+    local gear = 0
+    for _, it in ipairs(items) do gear = gear + ns.ForeverItemScore(it[1], sd, nil, it[2], it[3], cap) end
+    ns.fvTotal = { key = key, total = gear + own, gear = gear, own = own, cap = cap }
     return gear + own, gear, own
   end
 
@@ -3475,6 +3607,9 @@ do
     end
     local name = GetItemInfo(link) or (link:match("%[(.-)%]")) or "item"
     local st = ns.ForeverItemStats(link)
+    local total = ns.ForeverCharTotal(sd)
+    if not total or total <= 0 then return nil end
+    local cap = ns.fvTotal and ns.fvTotal.cap
     -- What it competes with: both hands together (a two-hander), or else the slot where it
     -- gains most - for a ring the weaker ring; for a one-hander while dual wielding the main
     -- hand (its DPS in full) or the off hand (half). Of two equal gains an empty slot wins:
@@ -3487,15 +3622,15 @@ do
       for _, slot in ipairs(list) do
         local eqLink = GetInventoryItemLink("player", slot)
         if eqLink then
-          eqScore, empty = eqScore + ns.ForeverItemScore(eqLink, sd, nil, nil, slot == 17), false
+          eqScore, empty = eqScore + ns.ForeverItemScore(eqLink, sd, nil, nil, slot == 17, cap), false
         end
       end
-      delta = ns.ForeverItemScore(link, sd, equipLoc, st) - eqScore
+      delta = ns.ForeverItemScore(link, sd, equipLoc, st, nil, cap) - eqScore
     else
       for _, slot in ipairs(list) do
         local eqLink = GetInventoryItemLink("player", slot)
-        local sc = eqLink and ns.ForeverItemScore(eqLink, sd, nil, nil, slot == 17) or 0   -- an empty slot scores 0
-        local d = ns.ForeverItemScore(link, sd, equipLoc, st, slot == 17) - sc
+        local sc = eqLink and ns.ForeverItemScore(eqLink, sd, nil, nil, slot == 17, cap) or 0   -- an empty slot scores 0
+        local d = ns.ForeverItemScore(link, sd, equipLoc, st, slot == 17, cap) - sc
         if not delta or d > delta or (d == delta and not eqLink) then delta, empty = d, not eqLink end
       end
     end
@@ -3505,8 +3640,6 @@ do
     -- read +120% and a skull for a mage they make 0.05% stronger.
     -- Rounded to a tenth here, once: the tooltip line, the badge and their steps all read
     -- this one number, so a printed 5.0 can never land in a different step than another 5.0.
-    local total = ns.ForeverCharTotal(sd)
-    if not total or total <= 0 then return nil end
     local share = math.floor(delta / total * 1000 + 0.5) / 10
     return { name = name, delta = delta, share = share, pct = (not empty) and share or nil }
   end
@@ -6820,9 +6953,10 @@ local function DumpPanel()
                           pick = (pc or "?") .. " / " .. (ps or "none"), detected = detected },
               verdicts = scores, character = total and { total = total, gear = gearPart, own = ownPart } or nil }
   end
-  if not FOREVER then
-    -- Retail, TBC, Era and Mists (1.3.0): the verdict on everything carried, and the whole character
-    -- its percent is a share of - so one dump on real gear shows whether the steps sit right.
+  do
+    -- Every client (Forever too since 19 Dec 2026; 1.3.0 for the rest): the verdict on everything
+    -- carried, and the whole character its percent is a share of - so one dump on real gear shows
+    -- whether the steps sit right, and a number seen in the game can be counted again.
     local getLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
     local getSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
     local verdicts = {}
@@ -6838,12 +6972,23 @@ local function DumpPanel()
       end
     end
     local total
-    if ns.ERA then
-      -- Forever's engine: the total split into worn gear and own stats, and the list it judged by
+    if FOREVER or ns.ERA then
+      -- Forever's engine: the total split into worn gear and own stats, the list it judged by,
+      -- what 1% of a chance may cost, and each worn item's points
       local t, gearPart, ownPart
       if ns.fvSd then t, gearPart, ownPart = ns.ForeverCharTotal(ns.fvSd) end
-      local pc, ps = ns.EraPick()
-      total = { total = t, gear = gearPart, own = ownPart, pick = (pc or "?") .. " / " .. (ps or "none"),
+      local pc, ps = (FOREVER and ns.ForeverPick or ns.EraPick)()
+      local cap = ns.fvSd and ns.fvTotal and ns.fvTotal.cap
+      local worn = {}
+      for slot = 1, 18 do
+        local link = ns.fvSd and slot ~= 4 and GetInventoryItemLink("player", slot)
+        if link then
+          worn[#worn + 1] = string.format("slot%d %s: %.2f", slot, GetItemInfo(link) or link,
+            ns.ForeverItemScore(link, ns.fvSd, nil, nil, slot == 17, cap))
+        end
+      end
+      total = { total = t, gear = gearPart, own = ownPart, cap = cap, worn = worn,
+                pick = (pc or "?") .. " / " .. (ps or "none"),
                 judging = ns.fvSd and "yes" or "no (no list of your own class, or Season of Discovery)" }
     elseif MISTS then
       -- the total split into worn gear and own stats, the spec it judged by, and each cap

@@ -56,12 +56,24 @@ EN_LINES = [
     ("increases your chance to dodge an attack by $s1%", "Dodge"),
     ("increases your chance to parry an attack by $s1%", "Parry"),
     ("increases your chance to block attacks with a shield by $s1%", "Block"),
+    ("reduces chance to be dodged or parried by $s1%", "Expertise"),
+    ("increases your attack speed and casting speed by $s1%", "hastes"),
 ]
 EN_FALLBACK = [
     ("increases damage and healing done by magical spells and effects by up to $s1", "both"),
     ("increases healing done by spells and effects by up to $s1", "Healing Power"),
     ("restores $s1 mana per 5 sec", "MP5"),
     ("increased defense +$s1", "Defense"),
+    ("+$s1 ranged attack power", "Ranged Attack Power"),
+    ("+$s1 attack power in cat, bear, and dire bear forms only", "Feral Attack Power"),
+    ("decreases the magical resistances of your spell targets by $s1", "Spell Penetration"),
+    ("your spells pierce $s1 magical resistance", "Spell Penetration"),
+    ("increases damage done by fire spells and effects by up to $s1", "Fire Damage"),
+    ("increases damage done by frost spells and effects by up to $s1", "Frost Damage"),
+    ("increases damage done by arcane spells and effects by up to $s1", "Arcane Damage"),
+    ("increases damage done by shadow spells and effects by up to $s1", "Shadow Damage"),
+    ("increases damage done by nature spells and effects by up to $s1", "Nature Damage"),
+    ("increases damage done by holy spells and effects by up to $s1", "Holy Damage"),
 ]
 # ASCII only: "$s1點" (zhTW) is the value followed by a word, not one long token
 TOKEN = re.compile(r"\$(?:\{[^}]*\}|l[^;]*;|[a-zA-Z<][A-Za-z0-9_>]*)")
@@ -117,6 +129,22 @@ def en_rule(desc, rules):
     return None
 
 
+def harvest_spells(raw):
+    """spells_<product>.json: every spell text the English lines read, in each language (also run alone with
+    --spells <dir>: a folder of <product>_Spell_<locale>/t.csv only; re-read 19 Dec 2026 for the lines added then)"""
+    f = lambda prod, tab, loc: os.path.join(raw, "%s_%s_%s" % (prod, tab, loc), "t.csv")
+    report, kept, every = [], [], {}
+    for prod in ("wow_classic_era", "wowf"):
+        descs = {loc: read_csv(f(prod, "Spell", loc), "ID", "Description_lang") for loc in ALL}
+        pos = {i for i, d in descs["enUS"].items() if en_rule(d, EN_LINES + EN_FALLBACK)}
+        out = {loc: {i: d for i, d in descs[loc].items() if i in pos} for loc in ALL}
+        json.dump(out, io.open(os.path.join(SRC, "spells_%s.json" % prod), "w", encoding="utf-8"),
+                  ensure_ascii=False, indent=0, sort_keys=True)
+        kept.append(out)
+        every[prod] = (descs, pos)
+    return report, kept, every
+
+
 def harvest(raw):
     os.makedirs(SRC, exist_ok=True)
     f = lambda prod, tab, loc: os.path.join(raw, "%s_%s_%s" % (prod, tab, loc), "t.csv")
@@ -133,15 +161,7 @@ def harvest(raw):
                                            "Name_lang").items() if i in keep} for loc in ALL}
     json.dump(out, io.open(os.path.join(SRC, "enchants_wow_anniversary.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=0, sort_keys=True)
-    report, kept, every = [], [], {}
-    for prod in ("wow_classic_era", "wowf"):
-        descs = {loc: read_csv(f(prod, "Spell", loc), "ID", "Description_lang") for loc in ALL}
-        pos = {i for i, d in descs["enUS"].items() if en_rule(d, EN_LINES + EN_FALLBACK)}
-        out = {loc: {i: d for i, d in descs[loc].items() if i in pos} for loc in ALL}
-        json.dump(out, io.open(os.path.join(SRC, "spells_%s.json" % prod), "w", encoding="utf-8"),
-                  ensure_ascii=False, indent=0, sort_keys=True)
-        kept.append(out)
-        every[prod] = (descs, pos)
+    report, kept, every = harvest_spells(raw)
     # every other spell text of each product: what the generated lines read there that no English
     # line reads (a different English wording of the same effect, or a wrong reading)
     lines = tip_lines(kept)
@@ -728,6 +748,8 @@ def put_block(path, block):
 def main():
     if len(sys.argv) > 2 and sys.argv[1] == "--harvest":
         harvest(sys.argv[2])
+    if len(sys.argv) > 2 and sys.argv[1] == "--spells":
+        harvest_spells(sys.argv[2])
     load = lambda n: json.load(io.open(os.path.join(SRC, n), encoding="utf-8"))
     gs = load("globalstrings_wow_anniversary.json")
     enchants = load("enchants_wow_anniversary.json")

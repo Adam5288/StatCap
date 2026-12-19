@@ -1002,7 +1002,8 @@ F.talentSpell = {
 -- 5 Nov 2026, and 9 Dec 2026 where the source line says so). Same shape as Era's spec
 -- entries; only the fields given here replace Era's. A tree with nothing but a source line
 -- keeps Era's list as a stand-in, and the panel says so.
--- Expertise, Haste, Spell Haste and Spell Piercing are rows no item is counted for yet.
+-- Every row is a stat an item is counted for (Expertise, Haste, Spell Haste and Spell Piercing
+-- since 19 Dec 2026).
 F.specs = {
   WARRIOR = {
     Arms = {
