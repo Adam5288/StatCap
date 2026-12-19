@@ -3290,6 +3290,10 @@ do
     local tl = D.era and D.era.TIP_LINES and D.era.TIP_LINES[(rawget(_G, "GetLocale") and GetLocale()) or ""]
     for i, p in ipairs(tl and tl.lines or {}) do table.insert(LINES, i, p) end
     for i, p in ipairs(tl and tl.fallback or {}) do table.insert(FALLBACK, i, p) end
+    -- A chance may be written with a decimal: Forever says "by 1.0%" where Classic Era says
+    -- "by 1%" (seen 19 Dec 2026 - the whole-number pattern read nothing, and a chest with 1%
+    -- hit scored as if it had none). Every line reads both, with a point or a comma.
+    for _, p in ipairs(LINES) do p[1] = (p[1]:gsub("%(%%d%+%)", "(%%d+[%%.,]?%%d*)")) end
     local eq = rawget(_G, "ITEM_SPELL_TRIGGER_ONEQUIP")
     ns.fvEquip = type(eq) == "string" and ns.lower(eq) or nil
   end
@@ -3334,7 +3338,8 @@ do
           local eq = ns.fvEquip
           if eq and eq ~= "" and low:sub(1, #eq) == eq then low = (low:sub(#eq + 1):gsub("^%s+", "")) end
           for _, p in ipairs(LINES) do
-            local n = tonumber(low:match(p[1]))
+            local n = low:match(p[1])
+            n = n and tonumber((n:gsub(",", ".")))
             if n then out[p[2]] = (out[p[2]] or 0) + n; break end
           end
           for _, p in ipairs(FALLBACK) do
