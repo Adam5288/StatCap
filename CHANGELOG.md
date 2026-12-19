@@ -3,6 +3,26 @@
 
 ---
 
+# StatCap 1.3.2
+
+*19 December 2026*
+
+## Fairer upgrade numbers on Forever and Classic Era
+
+The upgrade percent on Forever and Classic Era now follows the stat weights players know.
+Armor pieces read higher and weapons lower, so a good chest or pair of gloves no longer looks
+small next to your weapon. A point of hit or crit is worth at most about one and a half
+percent of your character, also at low level, where it used to read far bigger.
+
+## More stats counted
+
+Upgrade lines now count expertise, haste, spell penetration, ranged attack power, feral attack
+power, spell damage to a single school (for the specs that cast it) and weapon skill (for the
+weapon type you fight with), in every game language. Hit and crit that Forever writes with a
+decimal, such as "1.0%", count in full.
+
+---
+
 # StatCap 1.3.1
 
 *9 December 2026*
