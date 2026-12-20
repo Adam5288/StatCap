@@ -11,8 +11,8 @@
 
 The upgrade percent on Forever and Classic Era now follows the stat weights players know.
 Armor pieces read higher and weapons lower, so a good chest or pair of gloves no longer looks
-small next to your weapon. A point of hit or crit is worth at most about one and a half
-percent of your character, also at low level, where it used to read far bigger.
+small next to your weapon. One percent of hit or crit now adds at most about one and a half
+percent to your character, also at low level, where it used to read far bigger.
 
 ## More stats counted
 
