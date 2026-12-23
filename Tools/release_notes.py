@@ -12,7 +12,17 @@ live on one store and missing on the other. So a missing section is a hard error
 here, before anything is uploaded.
 
     python Tools/release_notes.py 1.1.21 tbc
+
+A release that changes nothing a player sees still needs its section. There are
+two ways to give it one, and the choice is free each time:
+
+    python Tools/release_notes.py --silent 1.3.3
+
+writes '# StatCap 1.3.3' at the head of CHANGELOG.md with today's date and one
+plain line that points at the newest version with real news. Or write the section
+by hand with the previous text under the new heading, and leave --silent out.
 """
+import datetime
 import io
 import os
 import re
@@ -30,6 +40,41 @@ FLAVOR_LABEL = {"tbc": "TBC", "bcc": "TBC", "retail": "Retail", "mainline": "Ret
 # it shipped under. A section may also be written once for every flavor, with no
 # flavor in its heading (StatCap 1.2.0, the rename, went to all five clients).
 NAME = r"Stat(?:Cap|Coach)"
+
+# A silent release's whole section: true of any release that changes nothing a
+# player sees. NEWS_LINE follows it and names the newest version that has news.
+SILENT_LINE = "Small fixes behind the scenes; nothing new to see in the game."
+NEWS_LINE = "The latest news is in %s."
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August",
+          "September", "October", "November", "December"]
+
+
+def write_silent(version):
+    """Put a '# StatCap <version>' section with SILENT_LINE at the head of
+    CHANGELOG.md. The version it points at is the newest section written for
+    every flavor that is not itself a silent one."""
+    raw = io.open(CHANGELOG, encoding="utf-8", newline="").read()
+    nl = "\r\n" if "\r\n" in raw else "\n"
+    text = raw.replace("\r\n", "\n")
+    heads = list(re.finditer(r"^# %s (\d[\w.]*)( \([^)\n]+\))?[ \t]*$" % NAME, text, re.M))
+    if not heads:
+        sys.exit("CHANGELOG.md has no '# StatCap X.Y.Z' section to put the new one above.")
+    if any(h.group(1) == version for h in heads):
+        sys.exit("CHANGELOG.md already has a section for %s: --silent writes a new one only." % version)
+    news = None
+    for i, h in enumerate(heads):
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+        if not h.group(2) and SILENT_LINE not in text[h.end():end]:
+            news = h.group(1)
+            break
+    today = datetime.date.today()
+    date = "%d %s %d" % (today.day, MONTHS[today.month - 1], today.year)
+    line = SILENT_LINE + (" " + NEWS_LINE % news if news else "")
+    new = "# StatCap %s\n\n*%s*\n\n%s\n\n\n---\n\n" % (version, date, line)
+    at = heads[0].start()
+    io.open(CHANGELOG, "w", encoding="utf-8", newline="").write(
+        (text[:at] + new + text[at:]).replace("\n", nl))
+    print("CHANGELOG.md: # StatCap %s, %s: %s" % (version, date, line))
 
 
 def section(version, label):
@@ -53,8 +98,11 @@ def section(version, label):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--silent":
+        return write_silent(sys.argv[2].lstrip("vV"))
     if len(sys.argv) != 3:
-        sys.exit("usage: release_notes.py <version> <tbc|retail|forever|mists|era>")
+        sys.exit("usage: release_notes.py <version> <tbc|retail|forever|mists|era>\n"
+                 "       release_notes.py --silent <version>")
     version = sys.argv[1].lstrip("vV")
     flavor = sys.argv[2].lower()
     label = FLAVOR_LABEL.get(flavor)
