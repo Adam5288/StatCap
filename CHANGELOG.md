@@ -3,6 +3,19 @@
 
 ---
 
+# StatCap 1.3.3
+
+*23 December 2026*
+
+## Hotfix
+
+A maintenance release: nothing changes in the game, and everything works as it did in
+1.3.2. The notes for 1.3.2 now say the cap on hit and crit more clearly: one percent of
+hit or crit adds at most about one and a half percent to your character.
+
+
+---
+
 # StatCap 1.3.2
 
 *19 December 2026*
