@@ -908,6 +908,12 @@ end
 ns.TBC_PROC_STAT = { Strength = "strength", Agility = "agility", Intellect = "intellect", Spirit = "spirit",
   ["Attack Power"] = "ap", ["Spell Damage"] = "spellPower", ["Healing Power"] = "healing", ["Haste Rating"] = "haste",
   ["Crit Rating"] = "crit", ["Dodge Rating"] = "dodge", ["Block Value"] = "blockValue" }
+-- the rows of the reckoning under an upgrade line (ns.AddWhy), by the engine's stat keys
+ns.TBC_ROW = { strength = "Strength", agility = "Agility", stamina = "Stamina", intellect = "Intellect", spirit = "Spirit",
+  ap = "Attack Power", crit = "Crit", hit = "Hit", expertise = "Expertise", haste = "Haste", armor = "Armor",
+  armorPen = "Armor Pen", defense = "Defense", dodge = "Dodge", parry = "Parry", block = "Block",
+  blockValue = "Block Value", resilience = "Resilience", spellPower = "Spell Power", healing = "Healing",
+  spellHit = "Spell Hit", spellCrit = "Spell Crit", spellHaste = "Spell Haste", mp5 = "MP5" }
 ns.TBC_STRIKES = {
   ["WARRIOR/Arms"] = 12, ["WARRIOR/Fury"] = 5, ["PALADIN/Retribution"] = 14,
   ["ROGUE/Assassination"] = 10, ["ROGUE/Combat"] = 12, ["ROGUE/Subtlety"] = 9,
@@ -1338,9 +1344,14 @@ end
 -- beside the verdict instead of hidden inside it.
 -- offhand: the item sits (or would sit) in the off hand, which strikes for half damage, so
 -- its weapon DPS counts half there (talents that raise it are not read).
-local function scoreItem(link, role, weights, s, gemmed, offhand)
+-- parts, sign: a table that takes each stat's points (times sign) under the name the reckoning
+-- shows it by (ns.TBC_ROW), as ns.ForeverItemScore does - the new item with +1, the worn with -1.
+local function scoreItem(link, role, weights, s, gemmed, offhand, parts, sign)
   local t = statTable(link)
   local score = 0
+  local function part(row, pts)
+    if parts and pts ~= 0 then parts[row] = (parts[row] or 0) + sign * pts end
+  end
   if t then
     for stat, val in pairs(t) do
       -- Only real, numeric stats are scored. The __ keys are bookkeeping the
@@ -1350,6 +1361,7 @@ local function scoreItem(link, role, weights, s, gemmed, offhand)
       -- the next piece of bookkeeping cannot repeat it.
       if type(val) == "number" and stat:sub(1, 2) ~= "__" then
         score = score + val * effWeight(stat, weights[stat], role, s)
+        part(ns.TBC_ROW and ns.TBC_ROW[stat] or stat, val * effWeight(stat, weights[stat], role, s))
       end
     end
     -- 0.7, and it is not a fudge any more. The dishonest part was that the
@@ -1364,6 +1376,7 @@ local function scoreItem(link, role, weights, s, gemmed, offhand)
     local g = gemmed and t.__sockets and SOCKET_GEM[role]
     if g then
       score = score + t.__sockets * g.amount * 0.7 * effWeight(g.stat, weights[g.stat], role, s)
+      part("Gems", t.__sockets * g.amount * 0.7 * effWeight(g.stat, weights[g.stat], role, s))
     end
   end
   -- weapon DPS, only for the slot this role actually attacks with
@@ -1381,9 +1394,14 @@ local function scoreItem(link, role, weights, s, gemmed, offhand)
         dps, add, buff = ns.weaponExtras(link, dps, curCtx.strikes, equipLoc, role == "ranged", offhand)
       end
       score = score + (dps * (offhand and 0.5 or 1) + add) * weights.weaponDPS
+      part("Weapon damage", dps * (offhand and 0.5 or 1) * weights.weaponDPS)
+      part("Chance on hit", add * weights.weaponDPS)
       for name, v in pairs(buff or {}) do      -- what its proc gives for a while, at the stat's weight
         local stat = ns.TBC_PROC_STAT[name]
-        if stat then score = score + v * effWeight(stat, weights[stat], role, s) end
+        if stat then
+          score = score + v * effWeight(stat, weights[stat], role, s)
+          part(ns.TBC_ROW and ns.TBC_ROW[stat] or stat, v * effWeight(stat, weights[stat], role, s))
+        end
       end
     end
   end
@@ -1495,6 +1513,23 @@ do
 end
 
 Whole.RETAIL_PRIMARY = { Strength = 1, Agility = 2, Intellect = 4 }   -- UnitStat's order
+
+-- TBC's reckoning: the same scoring once more, the new item added and the worn ones in `slots`
+-- taken away, in the version the line's percent is of - with the sockets filled when the line
+-- says "once gemmed" (the rule of shownPct). The rows then add up to that percent.
+function Whole.tbcWhy(r, link, slots, offhand, total, score, role, weights, s)
+  local gem = (r.pctGemmed and r.pct and r.pctGemmed > r.pct + 0.1) and true or false
+  local parts, against = {}, {}
+  score(link, role, weights, s, gem, offhand, parts, 1)
+  for _, slot in ipairs(slots) do
+    local eq = GetInventoryItemLink("player", slot)
+    if eq then
+      score(eq, role, weights, s, gem, slot == 17, parts, -1)
+      against[#against + 1] = GetItemInfo(eq) or "?"
+    end
+  end
+  r.why = Whole.whyRows(parts, total, against)
+end
 
 -- The rows of a reckoning (ns.AddWhy shows them): each stat's points as a percent of the whole
 -- character, to the nearest tenth, the biggest first; what it was measured against by name.
@@ -1776,6 +1811,7 @@ local function evalItem(link)
       pct = pctOf(itemScore, eqScore, bothEmpty), pctGemmed = pctOf(itemGem, eqGem, bothEmpty),
       vsName = (#vsNames > 0) and table.concat(vsNames, " + ") or "empty slot",
       offspec = offspecIcon }
+    if Whole.tbcWhy then Whole.tbcWhy(r, link, { 16, 17 }, false, total, scoreItem, role, weights, s) end
     CalibLog(link, equipLoc, r, role, weights, s)
     return r
   end
@@ -1817,7 +1853,7 @@ local function evalItem(link)
     local d = mine - (eqLink and scoreItem(eqLink, role, weights, s, false, off) or 0)
     if not best or d > best.d or (d == best.d and not eqLink) then
       local mineGem = (off and scoreItem(link, role, weights, s, true, true)) or itemGem
-      best = { d = d, item = mine, eq = mine - d, itemGem = mineGem,
+      best = { d = d, item = mine, eq = mine - d, itemGem = mineGem, slot = slot,
                eqGem = eqLink and scoreItem(eqLink, role, weights, s, true, off) or 0 }
       vsLink = eqLink
     end
@@ -1826,6 +1862,7 @@ local function evalItem(link)
     pct = pctOf(best.item, best.eq, not vsLink), pctGemmed = pctOf(best.itemGem, best.eqGem, not vsLink),
     vsName = vsLink and (GetItemInfo(vsLink) or "?") or "empty slot",
     offspec = offspecIcon }
+  if Whole.tbcWhy then Whole.tbcWhy(r, link, { best.slot }, best.slot == 17, total, scoreItem, role, weights, s) end
   CalibLog(link, equipLoc, r, role, weights, s)
   return r
 end
@@ -4802,12 +4839,17 @@ end
 
 -- An item's points from everything but the capped stats (those are counted per swap, above).
 -- offhand: it sits (or would sit) in the off hand, where its weapon DPS counts half.
-function Whole.mistsScore(ctx, link, st, offhand)
+-- parts, sign: a table that takes each stat's points (times sign), for the reckoning (ns.AddWhy).
+function Whole.mistsScore(ctx, link, st, offhand, parts, sign)
   local w, score = ctx.w, 0
+  local function part(row, pts)
+    if parts and pts ~= 0 then parts[row] = (parts[row] or 0) + sign * pts end
+  end
   for name, v in pairs(st) do
     if name ~= "dps" and type(v) == "number" and not ctx.capped[name] then
       local wt = (name == "Spell Power") and w.Intellect or w[name]
       score = score + v * (Whole.MISTS_BUDGET[name] or 1) * (wt or 0.1)
+      part(name, v * (Whole.MISTS_BUDGET[name] or 1) * (wt or 0.1))
     end
   end
   for name, v in pairs(st.awhile or {}) do      -- a stat for a while, at the stat's weight
@@ -4815,6 +4857,7 @@ function Whole.mistsScore(ctx, link, st, offhand)
     if name and not ctx.capped[name] then
       local wt = (name == "Spell Power") and w.Intellect or w[name]
       score = score + v * (Whole.MISTS_BUDGET[name] or 1) * (wt or 0.1)
+      part(name, v * (Whole.MISTS_BUDGET[name] or 1) * (wt or 0.1))
     end
   end
   local loc = select(4, GetItemInfoInstant(link))
@@ -4831,10 +4874,13 @@ function Whole.mistsScore(ctx, link, st, offhand)
         ranged, offhand, Whole.MISTS_SPEED)
     end
     score = score + (dps * (offhand and (k.oh or 0.5) or 1) + add) * per * (w[ctx.sd.primary] or 0.1)
+    part("Weapon damage", dps * (offhand and (k.oh or 0.5) or 1) * per * (w[ctx.sd.primary] or 0.1))
+    part("Chance on hit", add * per * (w[ctx.sd.primary] or 0.1))
     for name, v in pairs(buff or {}) do      -- what its proc gives for a while, at the stat's weight
       if name == "Haste Rating" then name = "Haste" elseif name == "Haste" then name = nil end   -- a percent: no rating
       if name and name ~= "Attack Power" and not ctx.capped[name] then
         score = score + v * (Whole.MISTS_BUDGET[name] or 1) * (w[name] or 0.1)
+        part(name, v * (Whole.MISTS_BUDGET[name] or 1) * (w[name] or 0.1))
       end
     end
   end
@@ -4921,40 +4967,50 @@ function Whole.mistsEval(link)
   if not total or total <= 0 then return nil end
   local st = Whole.mistsStats(link)
   -- The gain of wearing it in place of the items in `slots`, the new one in the off hand or not
-  local function gain(slots, offhand)
-    local d = Whole.mistsScore(ctx, link, st, offhand)
+  -- parts, against: filled for the reckoning (ns.AddWhy) - each stat's points, the stats that
+  -- fill a cap as one row under the cap's first stat, and the names of what is taken off
+  local function gain(slots, offhand, parts, against)
+    local d = Whole.mistsScore(ctx, link, st, offhand, parts, 1)
     local old = {}
     for _, slot in ipairs(slots) do
       local eqLink = GetInventoryItemLink("player", slot)
       if eqLink then
         local est = Whole.mistsStats(eqLink)
-        d = d - Whole.mistsScore(ctx, eqLink, est, slot == 17)
+        d = d - Whole.mistsScore(ctx, eqLink, est, slot == 17, parts, -1)
         old[#old + 1] = est
+        if against then against[#against + 1] = GetItemInfo(eqLink) or "?" end
       end
     end
     for _, b in ipairs(ctx.buckets) do
       local dR = Whole.mistsRating(b, st)
       for _, est in ipairs(old) do dR = dR - Whole.mistsRating(b, est) end
       d = d + Whole.mistsCapGain(b, dR)
+      if parts and Whole.mistsCapGain(b, dR) ~= 0 then
+        parts[b.stats[1]] = (parts[b.stats[1]] or 0) + Whole.mistsCapGain(b, dR)
+      end
     end
     return d, #old == 0
   end
   -- Both hands together (a two-hander), or else the slot where it gains most - for a ring
   -- the weaker ring, for a one-hander while dual wielding the main hand or the off hand.
   -- Of two equal gains an empty slot wins. "Empty" means no item at all.
-  local delta, empty
+  local delta, empty, best
   if combined then
     delta, empty = gain(list, false)
   else
     for _, slot in ipairs(list) do
       local d, e = gain({ slot }, slot == 17)
-      if not delta or d > delta or (d == delta and e) then delta, empty = d, e end
+      if not delta or d > delta or (d == delta and e) then delta, empty, best = d, e, slot end
     end
   end
   local share = Whole.share(delta, total)
   if not share then return nil end
   local name = GetItemInfo(link) or (link:match("%[(.-)%]")) or "item"
-  return { name = name, delta = delta, share = share, pct = (not empty) and share or nil }
+  -- the reckoning: the chosen swap once more, stat by stat
+  local parts, against = {}, {}
+  gain(combined and list or { best }, (not combined) and best == 17, parts, against)
+  return { name = name, delta = delta, share = share, pct = (not empty) and share or nil,
+           why = Whole.whyRows and Whole.whyRows(parts, total, against) or nil }
 end
 
 UI.RefreshMists = function()
