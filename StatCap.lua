@@ -653,8 +653,11 @@ local NO_WEAPON = {
   EVOKER      = wset(W.AXE2, W.MACE2, W.SWORD2, W.POLE, W.BOW, W.GUN, W.XBOW, W.THROWN,
                      W.WAND, W.GLAIVE),
 }
-if RETAIL then
-  NO_WEAPON.ROGUE[W.AXE1] = nil   -- one-handed axes are a rogue weapon since Wrath
+-- One-handed axes are a rogue weapon since Wrath: retail, and Mists Classic, which is not
+-- RETAIL in this file. Forever lets its rogues use them too, Vanilla rules or not (its
+-- SkillRaceClassInfo gives Axes to warriors and rogues, build 1.60.1.71619; Era's does not).
+if RETAIL or MISTS then
+  NO_WEAPON.ROGUE[W.AXE1] = nil
 end
 
 -- What the class can NEVER put on or pick up - a different question from off-type
