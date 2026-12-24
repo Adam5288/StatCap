@@ -92,6 +92,12 @@ ns.Forget = function()
   ns.seenWait = {}
   ns.seenN = 0
   if ns.bagR then wipe(ns.bagR) end
+  -- what an item's lines said to the readers goes too: the marks for an effect line nobody read
+  -- (ns.DownSilent reads the item again when its mark is gone), a weapon's speed and proc, and
+  -- what an item gives for a while
+  if ns.fxUnread then wipe(ns.fxUnread) end
+  if ns.wxSeen then wipe(ns.wxSeen) end
+  if ns.whileSeen then wipe(ns.whileSeen) end
 end
 ns.printOf = function(t)
   local n = 0
@@ -2386,6 +2392,15 @@ ns.DownSilent = function(link)
   if type(link) ~= "string" then return false end
   -- (RETAIL is true on Forever too, which reads its lines itself like Classic Era)
   if MISTS or (RETAIL and not FOREVER) then return ns.fxAny(link) and true or false end
+  -- no mark: the stores were emptied (ns.Forget) after the item was read, so its lines are read
+  -- once more - a missing mark must never pass for "every line was read"
+  if ns.fxUnread[link] == nil then
+    if FOREVER or ns.ERA then
+      if ns.ForeverItemStats then ns.ForeverItemStats(link) end
+    else
+      statTableFromTooltip(link)
+    end
+  end
   return ns.fxUnread[link] == true
 end
 
