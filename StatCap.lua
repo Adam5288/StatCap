@@ -751,8 +751,13 @@ end
 --   usual: the speed the weights were set for - { two, one, dagger, ranged }; without it, the
 --      speed the game normalizes that kind of weapon to (ns.fvUsualSpeed).
 -- The proc is read by ns.fvProcDamage (damage only) and fires ns.fvProcRate times a minute.
+-- The specs whose strikes ask for a dagger (Backstab, Mutilate, Ambush). For them a dagger is
+-- measured against a dagger's usual speed; for every other spec a dagger is just a fast
+-- one-hander and is measured against 2.4 like the rest - a Combat rogue's Sinister Strike hits
+-- harder with a sword of the same DPS, and until 24 Dec 2026 the two counted the same.
+ns.FV_DAGGER_SPECS = { ["ROGUE/Assassination"] = true, ["ROGUE/Subtlety"] = true }
 ns.wxSeen = {}
-ns.weaponExtras = function(link, dps, n, loc, ranged, offhand, usual)
+ns.weaponExtras = function(link, dps, n, loc, ranged, offhand, usual, daggers)
   local x = ns.wxSeen[link]
   if not x then
     x = {}
@@ -793,9 +798,9 @@ ns.weaponExtras = function(link, dps, n, loc, ranged, offhand, usual)
     if usual then
       local _, _, _, _, _, classID, sub = GetItemInfoInstant(link)
       u = (ranged and usual.ranged) or (loc == "INVTYPE_2HWEAPON" and usual.two)
-        or ((classID == 2 and sub == 15) and usual.dagger) or usual.one
+        or ((classID == 2 and sub == 15) and daggers and usual.dagger) or usual.one
     else
-      u = ns.fvUsualSpeed(link, loc, ranged)
+      u = ns.fvUsualSpeed(link, loc, ranged, daggers)
     end
     dps = dps * (60 + n * x.speed) / (60 + n * u)
   end
@@ -1391,7 +1396,7 @@ local function scoreItem(link, role, weights, s, gemmed, offhand, parts, sign)
       -- deals (in either hand, for its full damage): counted as on Forever and Classic Era
       local add, buff = 0, nil
       if ns.weaponExtras then
-        dps, add, buff = ns.weaponExtras(link, dps, curCtx.strikes, equipLoc, role == "ranged", offhand)
+        dps, add, buff = ns.weaponExtras(link, dps, curCtx.strikes, equipLoc, role == "ranged", offhand, nil, curCtx.daggers)
       end
       score = score + (dps * (offhand and 0.5 or 1) + add) * weights.weaponDPS
       part("Weapon damage", dps * (offhand and 0.5 or 1) * weights.weaponDPS)
@@ -4051,11 +4056,13 @@ do
     ["SHAMAN/Enhancement"] = 5,
     ["HUNTER/Beast Mastery"] = 6, ["HUNTER/Marksmanship"] = 10, ["HUNTER/Survival"] = 8,
   }
-  ns.fvUsualSpeed = function(link, loc, ranged)
+  -- daggers: the spec's strikes ask for a dagger (ns.FV_DAGGER_SPECS); only then is a dagger
+  -- measured against a dagger's own usual speed
+  ns.fvUsualSpeed = function(link, loc, ranged, daggers)
     if ranged then return 2.8 end
     if loc == "INVTYPE_2HWEAPON" then return 3.3 end
     local _, _, _, _, _, classID, sub = GetItemInfoInstant(link)
-    return (classID == 2 and sub == 15) and 1.7 or 2.4      -- a dagger, any other one-hander
+    return (daggers and classID == 2 and sub == 15) and 1.7 or 2.4      -- a dagger spec's dagger, any other one-hander
   end
   -- The stats an item is counted for: the ones the tables above read off it. A row of a
   -- stat list that is not among them keeps its place in the order, and the notes name it.
@@ -4227,6 +4234,7 @@ do
     for spec, sd in pairs(cd.specs or {}) do
       sd.fvSchool = ns.fvSchools[class .. "/" .. spec]
       sd.strikes = ns.FV_STRIKES[class .. "/" .. spec]
+      sd.daggers = ns.FV_DAGGER_SPECS[class .. "/" .. spec]
     end
   end
 
@@ -4314,7 +4322,7 @@ do
       -- its speed, for the hand the spec's strikes are made with (never the off hand)
       local dps, n = s.dps, sd.strikes
       if n and s.speed and not offhand then
-        dps = dps * (60 + n * s.speed) / (60 + n * ns.fvUsualSpeed(link, loc, ranged))
+        dps = dps * (60 + n * s.speed) / (60 + n * ns.fvUsualSpeed(link, loc, ranged, sd.daggers))
       end
       -- what its "Chance on hit:" deals, as damage per second; it fires for its full damage in
       -- either hand
@@ -5178,7 +5186,7 @@ function Whole.mistsScore(ctx, link, st, offhand, parts, sign)
     local dps, add, buff = st.dps, 0, nil
     if ns.weaponExtras then
       dps, add, buff = ns.weaponExtras(link, dps, Whole.MISTS_STRIKES[ctx.class .. "/" .. tostring(ctx.spec)], loc,
-        ranged, offhand, Whole.MISTS_SPEED)
+        ranged, offhand, Whole.MISTS_SPEED, (ns.FV_DAGGER_SPECS or {})[ctx.class .. "/" .. tostring(ctx.spec)])
     end
     score = score + (dps * (offhand and (k.oh or 0.5) or 1) + add) * per * (w[ctx.sd.primary] or 0.1)
     part("Weapon damage", dps * (offhand and (k.oh or 0.5) or 1) * per * (w[ctx.sd.primary] or 0.1))
@@ -6016,6 +6024,7 @@ function Refresh()
   curCtx.role = sd.role
   curCtx.weights = sd.weights or D.WEIGHTS[sd.role] or {}
   curCtx.strikes = ns.TBC_STRIKES[tostring(class) .. "/" .. tostring(spec)]
+  curCtx.daggers = ns.FV_DAGGER_SPECS[tostring(class) .. "/" .. tostring(spec)]
   curCtx.context = context
   curCtx.charTotal = nil   -- gear changed or context flipped: total is stale
   wipe(bagCache)
