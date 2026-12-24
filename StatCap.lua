@@ -4957,6 +4957,11 @@ UI.RefreshEra = function()
   local rBase, rMod = safe(UnitRangedAttack, "player")
   local mhSkill = num(mhBase) + num(mhMod)
   local rSkill = num(rBase) + num(rMod)
+  -- Against a raid boss before the level cap, the cap is worked out with the skill the weapon
+  -- has at the cap: five a level, plus what racials and items add. Today's skill would put a
+  -- level-55 character at 19%, and no gear is chosen by that number.
+  local early = vsBoss and level < maxLevel
+  local function capSkill(skill, mod) return early and (maxLevel * 5 + num(mod)) or skill end
 
   local hitRows = {}
   local talentHit = 0
@@ -4985,10 +4990,12 @@ UI.RefreshEra = function()
     -- (enchant 2523; CharacterStatsClassic adds it the same way)
     local link = GetInventoryItemLink("player", 18)
     if h and link and tonumber(link:match("item:%d+:(%d*)") or "") == 2523 then h = h + 3 end
-    if h then hitRows[1] = { label = "Ranged hit", cur = h, cap = hitCap(rSkill), skill = rSkill } end
+    local sk = capSkill(rSkill, rMod)
+    if h then hitRows[1] = { label = "Ranged hit", cur = h, cap = hitCap(sk), skill = sk } end
   elseif attack == "melee" then
     local h = desecret(safe(GetHitModifier))
-    if h then hitRows[1] = { label = "Hit", cur = h, cap = hitCap(mhSkill), skill = mhSkill } end
+    local sk = capSkill(mhSkill, mhMod)
+    if h then hitRows[1] = { label = "Hit", cur = h, cap = hitCap(sk), skill = sk } end
   end
   local versus = vsBoss and "raid bosses" or ("level " .. level)
   for _, r in ipairs(hitRows) do r.label = r.label .. " vs " .. versus end
@@ -5192,9 +5199,9 @@ UI.RefreshEra = function()
     local skill = mainHit and mainHit.skill or 300
     UI.infoParts[#UI.infoParts + 1] = string.format("HIT. A raid boss has 315 defense. At 300 weapon skill " ..
       "you miss it 8%% of the time, and because the gap is over 10 points the game also ignores your first " ..
-      "1%% of hit - so you need 9%%. At 305 the gap is 10, and 6%% does it. Against raid bosses your skill " ..
+      "1%% of hit - so you need 9%%. At 305 the gap is 10, and 6%% does it. %s your skill " ..
       "of %d puts the cap at %.1f%%.%s",
-      skill, hitCap(skill, maxLevel + 3),
+      early and ("At level " .. maxLevel) or "Against raid bosses", skill, hitCap(skill, maxLevel + 3),
       sd and sd.dw and " Dual wielding adds 19% to white swings only; specials use the cap above." or "")
     if not druid then
       UI.infoParts[#UI.infoParts + 1] = "WEAPON SKILL. The maximum is five per level. Every point below it " ..
