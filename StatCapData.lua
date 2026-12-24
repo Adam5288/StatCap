@@ -41,8 +41,11 @@ D.CAP = {
 -- (hit / expertise / spellHit / defense) are auto-zeroed by the engine once
 -- you're capped -- that's what makes this smarter than Pawn. Tune freely.
 -- A spec may override with its own `weights = {...}`.
+-- melee.weaponDPS is 7.0 since 24 Dec 2026 (6.0 before): for a level-70 Arms warrior in the yardstick
+-- (CoachProbe/calib_more.py) the two-hander then stands for 38% of the character where the usual scale
+-- gives it 39%, and its swaps read closest to that scale; 6.0 gave 35%, 8.0 gave 41%.
 D.WEIGHTS = {
-  melee     = { strength=2.0, ap=1.0, crit=0.8, hit=1.3, expertise=1.0, haste=0.8, agility=0.6, stamina=0.1, armor=0.01, weaponDPS=6.0 },
+  melee     = { strength=2.0, ap=1.0, crit=0.8, hit=1.3, expertise=1.0, haste=0.8, agility=0.6, stamina=0.1, armor=0.01, weaponDPS=7.0 },
   meleeDW   = { agility=1.5, ap=1.0, crit=0.9, hit=1.3, expertise=1.0, haste=0.9, strength=1.0, stamina=0.1, armor=0.01, weaponDPS=5.0 },
   ranged    = { agility=1.7, ap=1.0, crit=0.9, hit=1.3, haste=0.8, intellect=0.15, stamina=0.1, armor=0.01, weaponDPS=5.0 },
   caster    = { spellPower=1.0, spellHit=1.2, spellCrit=0.7, crit=0.7, spellHaste=0.8, haste=0.7, intellect=0.3, spirit=0.1, stamina=0.05 },
