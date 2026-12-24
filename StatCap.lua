@@ -899,10 +899,15 @@ ns.fvWhile = function(low)
   local dur = tonumber(low:match("for (%d+) sec")) or tonumber(low:match("lasts (%d+) sec"))
   if not dur then return nil end
   if use then
-    local n, unit = low:match("%((%d+) (%a+) cooldown%)")
-    n = tonumber(n)
-    if not n then return nil end
-    local cd = n * ((unit:sub(1, 3) == "min" and 60) or (unit:sub(1, 4) == "hour" and 3600) or (unit:sub(1, 3) == "sec" and 1) or 0)
+    -- "(2 Min Cooldown)", and the game's own "(%s Cooldown)" with a time of two units in it:
+    -- "(1 Min 30 Sec Cooldown)", "(1 Min, 30 Sec Cooldown)"
+    local inner = low:match("%(([^%(%)]-) cooldown%)")
+    if not inner then return nil end
+    local cd = 0
+    for n, unit in inner:gmatch("(%d+) (%a+)") do
+      cd = cd + tonumber(n) * ((unit:sub(1, 3) == "min" and 60) or (unit:sub(1, 4) == "hour" and 3600)
+        or (unit:sub(1, 2) == "hr" and 3600) or (unit:sub(1, 3) == "sec" and 1) or (unit:sub(1, 3) == "day" and 86400) or 0)
+    end
     if cd <= 0 then return nil end
     share = math.min(1, dur / cd)
   else
@@ -4386,6 +4391,22 @@ do
     end
     return h
   end
+  -- A hit value the client withholds in a fight drops its bar - and dropped the cap with it, so
+  -- hit was priced in full again and badges and verdicts changed mid-fight. While the fight
+  -- lasts the verdicts keep the cap they last knew for the same list, stat by stat (as
+  -- ForeverCharTotal keeps the sheet). Out of a fight a missing bar means there is none.
+  ns.fvKeepHead = function(heads, sd)
+    local base = type(sd) == "table" and (rawget(sd, "guide") or sd) or nil
+    if not base then return heads end
+    local kept = ns.fvHeadKept
+    if kept and kept.sd == base and type(UnitAffectingCombat) == "function" and UnitAffectingCombat("player") then
+      for stat, b in pairs(kept.heads) do
+        if not (heads and heads[stat]) then heads = heads or {}; heads[stat] = b end
+      end
+    end
+    ns.fvHeadKept = heads and { sd = base, heads = heads } or nil
+    return heads
+  end
   -- what d percent more (or less) of the stat is worth from x0 on, in percents at full price
   ns.fvCapGain = function(b, d, x0)
     x0 = x0 or b.x0
@@ -4407,7 +4428,10 @@ do
     local score = 0
     for name, v in pairs(s) do
       local price, weight = ns.fvPrice(name, sd, w, link)
-      if price and cap and ns.fvPct[name] then price = math.min(price, cap) end
+      -- (a proc's stat is priced as the stat itself, and meets the same ceiling)
+      if price and cap and ns.fvPct[type(name) == "string" and name:match("^Proc (.+)$") or name] then
+        price = math.min(price, cap)
+      end
       if heads and heads[name] then price = nil end
       if price then
         score = score + v * price * weight
@@ -4861,6 +4885,7 @@ local function RefreshForever()
   else hitRow("Melee hit", hitMelee, target.melee) end
   -- the verdicts value hit against the cap these bars show (ns.fvHeads), for the list they judge by
   ns.fvHead = (own and ns.fvSd and ns.fvHeads) and ns.fvHeads(hitRows, sd) or nil
+  if ns.fvKeepHead then ns.fvHead = ns.fvKeepHead(ns.fvHead, own and ns.fvSd and sd or nil) end
 
   -- WEAPON SKILL & DEFENSE: only what is in your hands, then Defense. A skill for a
   -- weapon you are not holding is noise, so it gets no bar. A pure caster never
@@ -5870,6 +5895,7 @@ UI.RefreshEra = function()
   end
   -- the verdicts value hit against the cap this bar shows (ns.fvHeads), for the list they judge by
   ns.fvHead = (ns.fvSd and ns.fvHeads) and ns.fvHeads(hitRows, sd) or nil
+  if ns.fvKeepHead then ns.fvHead = ns.fvKeepHead(ns.fvHead, ns.fvSd and sd or nil) end
   local versus = vsBoss and "raid bosses" or ("level " .. level)
   for _, r in ipairs(hitRows) do r.label = r.label .. " vs " .. versus end
 
