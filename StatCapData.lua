@@ -44,13 +44,17 @@ D.CAP = {
 -- melee.weaponDPS is 7.0 since 24 Dec 2026 (6.0 before): for a level-70 Arms warrior in the yardstick
 -- (CoachProbe/calib_more.py) the two-hander then stands for 38% of the character where the usual scale
 -- gives it 39%, and its swaps read closest to that scale; 6.0 gave 35%, 8.0 gave 41%.
+-- tank.armor is 0.04 and tank.weaponDPS 2.5 since the same day (0.05 and 1.5 before): for a level-70 Protection
+-- warrior there, 23 of the 25 larger swaps then read within half and double of the usual scale (21 before), a
+-- shield no longer reads a third too high and a main-hand weapon no longer half too low. The bear's weights
+-- (tankDruid) are not measured.
 D.WEIGHTS = {
   melee     = { strength=2.0, ap=1.0, crit=0.8, hit=1.3, expertise=1.0, haste=0.8, agility=0.6, stamina=0.1, armor=0.01, weaponDPS=7.0 },
   meleeDW   = { agility=1.5, ap=1.0, crit=0.9, hit=1.3, expertise=1.0, haste=0.9, strength=1.0, stamina=0.1, armor=0.01, weaponDPS=5.0 },
   ranged    = { agility=1.7, ap=1.0, crit=0.9, hit=1.3, haste=0.8, intellect=0.15, stamina=0.1, armor=0.01, weaponDPS=5.0 },
   caster    = { spellPower=1.0, spellHit=1.2, spellCrit=0.7, crit=0.7, spellHaste=0.8, haste=0.7, intellect=0.3, spirit=0.1, stamina=0.05 },
   healer    = { healing=1.0, spellPower=0.9, mp5=0.7, spellCrit=0.5, crit=0.5, intellect=0.4, spirit=0.3, spellHaste=0.5, stamina=0.05 },
-  tank      = { stamina=1.0, defense=1.2, dodge=0.9, parry=0.9, blockValue=0.4, armor=0.05, hit=0.5, expertise=0.6, agility=0.5, strength=0.3, weaponDPS=1.5 },
+  tank      = { stamina=1.0, defense=1.2, dodge=0.9, parry=0.9, blockValue=0.4, armor=0.04, hit=0.5, expertise=0.6, agility=0.5, strength=0.3, weaponDPS=2.5 },
   tankDruid = { stamina=1.0, agility=1.2, armor=0.15, dodge=0.8, hit=0.4, expertise=0.5, ap=0.3, strength=0.3, weaponDPS=2.0 },
 }
 
