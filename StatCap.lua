@@ -747,7 +747,7 @@ end
 --      times (60 + n x speed) / (60 + n x usual speed). Never in the off hand.
 --   usual: the speed the weights were set for - { two, one, dagger, ranged }; without it, the
 --      speed the game normalizes that kind of weapon to (ns.fvUsualSpeed).
--- The proc is read by ns.fvProcDamage (damage only) and fires ns.FV_PROCS_PER_MIN times a minute.
+-- The proc is read by ns.fvProcDamage (damage only) and fires ns.fvProcRate times a minute.
 ns.wxSeen = {}
 ns.weaponExtras = function(link, dps, n, loc, ranged, offhand, usual)
   local x = ns.wxSeen[link]
@@ -796,7 +796,7 @@ ns.weaponExtras = function(link, dps, n, loc, ranged, offhand, usual)
     end
     dps = dps * (60 + n * x.speed) / (60 + n * u)
   end
-  return dps, (x.proc or 0) * (ns.FV_PROCS_PER_MIN or 1) / 60, x.buff
+  return dps, (x.proc or 0) * (ns.fvProcRate and ns.fvProcRate(offhand) or 1) / 60, x.buff
 end
 -- TBC: the strikes a minute, by spec. An ESTIMATE from each strike's cooldown and what the rage,
 -- energy or mana of a fight allows, as ns.FV_STRIKES is for Forever and Classic Era: Mortal
@@ -3566,7 +3566,18 @@ do
   -- A weapon fires such a line about once a minute whatever its speed: the game gives a weapon
   -- with no rate of its own a chance per hit that grows with its speed (all but 16 of the 373
   -- such weapons in Classic Era's data carry no rate of their own).
+  -- The rule, as the open server emulators have it (CMaNGOS Classic, Unit::GetWeaponProcChance,
+  -- read 24 Dec 2026): a swing of the main hand fires it at speed x 1.8%, of the off hand at
+  -- speed x 1.6%. White swings are then 60 / speed x speed x 1.8% = 1.08 a minute in the main
+  -- hand, about 1 once the swings that miss are taken off, and 1.6 / 1.8 of that in the off hand.
+  -- A strike made between two swings (Mortal Strike, Sinister Strike) rolls no chance there -
+  -- the chance is given only while the swing itself is ready - so a spec's strikes add none.
+  -- The rate a single weapon has of its own is not in the game's data files (the server keeps
+  -- it; only Corrupted Ashbringer's 10% a hit is), so it is not known here.
   ns.FV_PROCS_PER_MIN = 1
+  ns.fvProcRate = function(offhand)
+    return ns.FV_PROCS_PER_MIN * (offhand and (1.6 / 1.8) or 1)
+  end
   -- What a "Chance on hit:" line gives that is no damage of its own, where it is plainly more
   -- damage (English wordings; 33 of Classic Era's 363 such weapons and 13 of TBC's 258 carry one,
   -- wago.tools 24 Dec 2026 - Ironfoe, Thrash Blade, Flurry Axe, Destiny, The Jackhammer):
@@ -3827,7 +3838,7 @@ do
       end
       -- what its "Chance on hit:" deals, as damage per second; it fires for its full damage in
       -- either hand
-      local proc = (s.proc or 0) * ns.FV_PROCS_PER_MIN / 60
+      local proc = (s.proc or 0) * ns.fvProcRate(offhand) / 60
       score = score + (dps * (offhand and 0.5 or 1) + proc) * per * ((hybrid and ranged) and 0.5 or 1)
     end
     return score
