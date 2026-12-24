@@ -1994,8 +1994,10 @@ function ns.EmptyWorthIt(r)
 end
 
 -- Upgrade % for a bag item vs equipped (nil if not an upgrade); cached per link
-local function bagUpgradePct(link)
-  if not link or not StatCapDB.bagBadge then return nil end
+local function bagUpgradePct(link, list)
+  -- list: asked by the panel's list of upgrades, which has its own switch (/stc bags) and is
+  -- not turned off with the badges
+  if not link or not (list or StatCapDB.bagBadge) then return nil end
   if not curCtx.role and not RETAIL and not ns.ERA and not MISTS then return nil end
   local c = bagCache[link]
   if c == nil then
@@ -2008,6 +2010,7 @@ local function bagUpgradePct(link)
     local up = r and not r.offspec and ((p and ns.ClearsFloor(p)) or (p == nil and ns.EmptyWorthIt(r)))
     c = up and (p or 100) or false
     bagCache[link] = c
+    if ns.bagR then ns.bagR[link] = r end   -- the list shows the same reading; it is not made twice
   end
   return c or nil
 end
@@ -3064,9 +3067,16 @@ end
 ------------------------------------------------------------------------
 ns.BAG_ROWS = 5
 ns.bagListDirty = true
+ns.bagR = {}     -- [link] = the reading behind bagCache[link], set in the same breath
 ns.BagUpgradeList = function()
-  local key = tostring(curCtx.role) .. tostring(curCtx.weights) .. tostring(curCtx.context) .. tostring(ns.fvSd)
+  -- The key names what the list was judged by. Only TBC has a table of weights (the same table
+  -- for as long as the spec is); the other four clients hand out a fresh empty one at every
+  -- refresh, and its address in the key made every refresh read all the bags again.
+  local w, db = curCtx.weights, StatCapDB or {}
+  local key = tostring(curCtx.role) .. ((type(w) == "table" and next(w) ~= nil) and tostring(w) or "")
+    .. tostring(curCtx.context) .. tostring(ns.fvSd)
     .. tostring(curCtx.retailSd) .. tostring(ns.bagListKey and ns.bagListKey() or "")
+    .. tostring(db.minUpgrade) .. tostring(db.armorStrict)
   if not ns.bagListDirty and ns.bagList and ns.bagList.key == key then return ns.bagList end
   -- In a fight the ratings move with every proc and each move redraws the panel; what lies in
   -- the bags is the same, and nobody swaps gear from this list mid-fight. The list waits.
@@ -3080,8 +3090,8 @@ ns.BagUpgradeList = function()
         local link = safe(getLink, bag, slot)
         if type(link) == "string" and not seen[link] then
           seen[link] = true
-          local pct = bagUpgradePct(link)
-          local r = pct and evalItem(link)
+          local pct = bagUpgradePct(link, true)
+          local r = pct and (ns.bagR[link] or evalItem(link))
           if r then
             local vs = (r.why and r.why.vs) or (r.vsName ~= "empty slot" and r.vsName) or nil
             list[#list + 1] = { link = link, name = r.name or "?", sort = pct, pct = r.pct and pct or nil, vs = vs }
