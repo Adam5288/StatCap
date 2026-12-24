@@ -1432,6 +1432,7 @@ local function retailSpecSD()
     specName = RetailSpecKey(sid, name)
   end
   local sd = rc and specName and rc.specs and rc.specs[specName] or nil
+  if ns.OwnOrder then sd = ns.OwnOrder(sd, class, specName) end
   curCtx.retailSd = sd or false
   return sd
 end
@@ -3078,6 +3079,109 @@ UI.BagUpgrades = function(y)
 end
 
 ------------------------------------------------------------------------
+-- YOUR OWN ORDER: arrows on the panel's stat list (Adam's pick, 24 Dec 2026: sheet N3, option
+-- 1). Every engine but TBC's values a stat by its place in the list, so moving a stat up or
+-- down is all it takes: the list is kept per character and specialization, the panel says
+-- "your own order" in amber by the heading, and one button goes back to the guide's order.
+-- An own order comes before every list the addon would pick itself, the leveling one too.
+-- TBC has no arrows: its verdicts rest on weights per point, not on the order shown.
+-- The list a spec is judged by is handed out through ns.OwnOrder wherever an engine or a panel
+-- fetches it: the guide's own table, or a stand-in with the same fields and the player's order.
+------------------------------------------------------------------------
+ns.OwnKey = function(class, spec)
+  return tostring(UnitName and UnitName("player") or "?") .. "-" .. tostring(GetRealmName and GetRealmName() or "?")
+    .. ":" .. tostring(class) .. "/" .. tostring(spec)
+end
+ns.ownProxy = {}
+ns.OwnOrder = function(sd, class, spec)
+  local own = sd and StatCapDB and StatCapDB.own and StatCapDB.own[ns.OwnKey(class, spec)]
+  if type(own) ~= "table" or #own == 0 then return sd end
+  local id = tostring(sd) .. "|" .. table.concat(own, ",")
+  local px = ns.ownProxy[id]
+  if not px then
+    px = setmetatable({ stats = own, ownOrder = true, guide = sd }, { __index = sd })
+    ns.ownProxy[id] = px
+  end
+  return px
+end
+ns.OwnChanged = function()
+  ns.bagListDirty, ns.fvTotal = true, nil
+  curCtx.wholeMists, curCtx.wholeRetail, curCtx.retailSd = nil, nil, nil
+  wipe(bagCache)
+  if Refresh then Refresh() end
+end
+ns.OwnMove = function(idx, dir)
+  local st = UI.ownState
+  local j = idx + dir
+  if not st or j < 1 or j > #st.list then return end
+  local new = {}
+  for i, name in ipairs(st.list) do new[i] = name end
+  new[idx], new[j] = new[j], new[idx]
+  StatCapDB.own = StatCapDB.own or {}
+  StatCapDB.own[ns.OwnKey(st.class, st.spec)] = new
+  ns.OwnChanged()
+end
+ns.OwnReset = function()
+  local st = UI.ownState
+  if not (st and StatCapDB.own) then return end
+  StatCapDB.own[ns.OwnKey(st.class, st.spec)] = nil
+  ns.OwnChanged()
+end
+-- The arrows beside the rows of the list just drawn. list: the stats in the order shown;
+-- offset: rows above the first stat (retail lists item level and the primary first). Called
+-- with no list where the panel shows none. Only for your own class: MANUAL browsing another
+-- class shows its guide, and nothing of yours is judged by it.
+UI.OwnControls = function(list, class, spec, sd, offset)
+  UI.ownBtns = UI.ownBtns or {}
+  offset = offset or 0
+  local _, mine = UnitClass("player")
+  local on = (list and sd and class == mine and #list > 1) and true or false
+  UI.ownState = on and { list = list, class = class, spec = spec, own = sd.ownOrder and true or false } or nil
+  for i = 1, PRIO_MAX do
+    local b, idx = UI.ownBtns[i], i - offset
+    if on and idx >= 1 and idx <= #list then
+      if not b then
+        b = {}
+        for k, dir in pairs({ up = -1, down = 1 }) do
+          local btn = CreateFrame("Button", nil, UI.frame)
+          btn:SetSize(14, 14)
+          btn:SetNormalTexture(dir < 0 and "Interface\\Buttons\\Arrow-Up-Up" or "Interface\\Buttons\\Arrow-Down-Up")
+          btn:SetPushedTexture(dir < 0 and "Interface\\Buttons\\Arrow-Up-Down" or "Interface\\Buttons\\Arrow-Down-Down")
+          btn:SetPoint("RIGHT", UI.prio[i], "RIGHT", dir < 0 and -18 or -2, dir < 0 and 2 or -2)
+          btn.dir = dir
+          btn:SetScript("OnClick", function(self) ns.OwnMove(self.idx, self.dir) end)
+          b[k] = btn
+        end
+        UI.ownBtns[i] = b
+      end
+      b.up.idx, b.down.idx = idx, idx
+      if idx > 1 then b.up:Show() else b.up:Hide() end
+      if idx < #list then b.down:Show() else b.down:Hide() end
+    elseif b then b.up:Hide(); b.down:Hide() end
+  end
+  if on and sd.ownOrder then      -- the heading says whose order it is, in place of the guide's name
+    local t = (UI.prioHeader:GetText() or ""):gsub("%s*|cff888888%(.-%)|r%s*$", "")
+    UI.prioHeader:SetText(t .. "  |cffffb020your own order|r")
+  end
+end
+-- The way back, on a line of its own under the list; takes no room while the guide's order stands.
+UI.OwnResetRow = function(y)
+  if not (UI.ownState and UI.ownState.own) then
+    if UI.ownReset then UI.ownReset:Hide() end
+    return y
+  end
+  if not UI.ownReset then
+    UI.ownReset = MakeButton(UI.frame, function() ns.OwnReset() end)
+    UI.ownReset.text:SetTextColor(1, 0.82, 0)
+  end
+  UI.ownReset:SetLabel("Back to the guide's order")
+  UI.ownReset:ClearAllPoints()
+  UI.ownReset:SetPoint("TOPLEFT", UI.frame, "TOPLEFT", PAD, y - 3)
+  UI.ownReset:Show()
+  return y - 26
+end
+
+------------------------------------------------------------------------
 -- RETAIL path. Detect spec via GetSpecialization, read live secondaries, and
 -- coach item level > primary > secondary priority (no caps). Fills the SAME
 -- widgets as the classic Refresh; classic code is never touched on retail.
@@ -3165,6 +3269,7 @@ end
 local function RefreshRetail()
   if not UI.frame then return end
   local class, specName, sd = RetailDetect()
+  if ns.OwnOrder then sd = ns.OwnOrder(sd, class, specName) end
   curCtx.role = nil               -- classic scoring path stays off on retail
   curCtx.weights = {}
   curCtx.retailSd = sd or false   -- cache for retail gear-compare (tooltip + bags)
@@ -3214,6 +3319,7 @@ local function RefreshRetail()
     if e then t:SetText("|cffaaaaaa" .. i .. ".|r  " .. e); t:Show()
     else t:SetText(""); t:Hide() end
   end
+  if UI.OwnControls then UI.OwnControls(sd and sd.stats, class, specName, sd, 2) end
 
   -- Live secondaries against their diminishing-returns thresholds. Retail has no
   -- caps, but it has this: rating past the first DR point buys 10% less, and each
@@ -3373,6 +3479,7 @@ local function RefreshRetail()
   for i = 1, PRIO_MAX do
     if UI.prio[i]:IsShown() then PlaceRow(UI.prio[i], y); y = y - 15 end
   end
+  if UI.OwnResetRow then y = UI.OwnResetRow(y) end
   y = y - 6
   PlaceRow(UI.capHeader, y); y = y - math.max(UI.capHeader:GetStringHeight() + 5, 18)
   for i = 1, BAR_MAX do
@@ -4349,6 +4456,7 @@ local function RefreshForever()
   -- MANUAL can browse to another class. Verdicts only ever judge your own class's list.
   local _, class = UnitClass("player")
   local pickClass, specName, sd = ns.ForeverPick()
+  if ns.OwnOrder then sd = ns.OwnOrder(sd, pickClass, specName) end
   curCtx.role = nil
   curCtx.weights = {}
   curCtx.retailSd = false
@@ -4520,7 +4628,9 @@ local function RefreshForever()
         t:Show()
       else t:SetText(""); t:Hide() end
     end
+    if UI.OwnControls then UI.OwnControls(list, pickClass, specName, sd) end
   else
+    if UI.OwnControls then UI.OwnControls(nil) end
     UI.prioHeader:SetText("|cffffd100YOUR NUMBERS|r")
     for i = 1, PRIO_MAX do
       local t, e = UI.prio[i], lines[i]
@@ -4724,6 +4834,7 @@ local function RefreshForever()
   for i = 1, PRIO_MAX do
     if UI.prio[i]:IsShown() then PlaceRow(UI.prio[i], y); y = y - 15 end
   end
+  if UI.OwnResetRow then y = UI.OwnResetRow(y) end
   if UI.BagUpgrades then y = UI.BagUpgrades(y) end
   UI.frame:SetHeight(math.max(-y + PAD, 300))
 end
@@ -4911,6 +5022,7 @@ function Whole.mistsCtx()
   if idx then sid, sname = safe(GetSpecializationInfo, idx) end
   local key = RetailSpecKey(sid, sname)
   local sd = rc and key and rc.specs and rc.specs[key]
+  if sd and ns.OwnOrder then sd = ns.OwnOrder(sd, class, key) end
   if not sd or not sd.stats or #sd.stats == 0 then return nil end
   local w = {}
   for i, st in ipairs(sd.stats) do w[st] = math.max(0.25, 1 - (i - 1) * 0.15) end
@@ -5140,6 +5252,7 @@ end
 UI.RefreshMists = function()
   if not UI.frame then return end
   local class, specName, sd = RetailDetect()
+  if ns.OwnOrder then sd = ns.OwnOrder(sd, class, specName) end
   curCtx.role = nil
   curCtx.weights = {}
   curCtx.retailSd = false
@@ -5276,6 +5389,7 @@ UI.RefreshMists = function()
       t:Show()
     else t:SetText(""); t:Hide() end
   end
+  if UI.OwnControls then UI.OwnControls(#list > 0 and list or nil, class, specName, sd) end
 
   -- NOW: the one thing to do. Missing a cap first; rating past a cap next, since
   -- that rating can be reforged into something that works; else the next stat.
@@ -5377,6 +5491,7 @@ UI.RefreshMists = function()
   for i = 1, PRIO_MAX do
     if UI.prio[i]:IsShown() then PlaceRow(UI.prio[i], y); y = y - 15 end
   end
+  if UI.OwnResetRow then y = UI.OwnResetRow(y) end
   if UI.BagUpgrades then y = UI.BagUpgrades(y) end
   UI.frame:SetHeight(math.max(-y + PAD, 300))
 end
@@ -5450,6 +5565,7 @@ end
 UI.RefreshEra = function()
   if not UI.frame then return end
   local class, specName, sd = ns.EraPick()
+  if ns.OwnOrder then sd = ns.OwnOrder(sd, class, specName) end
   curCtx.role = nil
   curCtx.weights = {}
   curCtx.retailSd = false
@@ -5694,6 +5810,7 @@ UI.RefreshEra = function()
       t:Show()
     else t:SetText(""); t:Hide() end
   end
+  if UI.OwnControls then UI.OwnControls(#list > 0 and list or nil, class, specName, sd) end
 
   -- NOW: the one thing to do. A weapon skill that lags is the one thing a leveling
   -- character can fix on the spot, so it goes first; then hit; then the next stat.
@@ -5802,6 +5919,7 @@ UI.RefreshEra = function()
     for i = 1, PRIO_MAX do
       if UI.prio[i]:IsShown() then PlaceRow(UI.prio[i], y); y = y - 15 end
     end
+    if UI.OwnResetRow then y = UI.OwnResetRow(y) end
   else
     UI.prioHeader:Hide()
   end
@@ -5962,6 +6080,7 @@ function Refresh()
   for i = 1, PRIO_MAX do
     if display[i] then PlaceRow(UI.prio[i], y); y = y - 15 end
   end
+  if UI.OwnResetRow then y = UI.OwnResetRow(y) end
   if UI.capHeader:IsShown() then
     y = y - 6
     PlaceRow(UI.capHeader, y); y = y - math.max(UI.capHeader:GetStringHeight() + 5, 18)
@@ -7841,6 +7960,10 @@ SlashCmdList["STATCAP"] = function(msg)
     if StatCapDB.why == "shift" then StatCapDB.why = nil end
     print("|cffffd100StatCap|r: what an upgrade is made of shows "
       .. (({ always = "on every upgrade", off = "never" })[StatCapDB.why or ""] or "while you hold Shift") .. ".")
+  elseif msg == "order" then
+    -- /stc order: back to the guide's order for the list the panel shows (the button does the same)
+    ns.OwnReset()
+    print("|cffffd100StatCap|r: the guide's order stands again for this specialization.")
   elseif msg == "bags" then
     if StatCapDB.bagList == false then StatCapDB.bagList = nil else StatCapDB.bagList = false end
     print("|cffffd100StatCap|r: the panel " .. (StatCapDB.bagList == false and "no longer lists" or "lists")
