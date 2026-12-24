@@ -804,7 +804,107 @@ end
 -- Strike and the Seal of Command swings for Retribution, Sinister Strike, Mutilate, Backstab and
 -- Hemorrhage for a rogue, Stormstrike and the Windfury swings for Enhancement, Multi-Shot for a
 -- hunter (Steady Shot counts the bow's DPS, not its swing). A tank, a caster and a cat have none.
-ns.TBC_PROC_STAT = { Strength = "strength", Agility = "agility", ["Attack Power"] = "ap", ["Haste Rating"] = "haste" }
+-- A stat an item gives only for a while, where its own line says how much, how long and how
+-- often, so the average is arithmetic and no guess (English wordings):
+--   * "Use: Increases attack power by 278 for 20 sec. (2 Min Cooldown)": 278 x 20 / 120, used
+--     each time it is ready;
+--   * Mists' "... a chance to grant you 3236 Agility for 20 sec. (15% chance, 55 sec cooldown)":
+--     3236 x 20 / (55 + the wait for the next proc). The wait is an ESTIMATE: an attack that can
+--     fire it every 0.6 sec (ns.FV_HIT_GAP), so 4 sec at 15%;
+--   * "(Approximately 1.10 procs per minute)": 20 sec x 1.10 / 60 of the time.
+-- Not counted: a line with no cooldown or chance on it (TBC's and Classic's "chance to" lines),
+-- a bonus that wears off with use ("the bonus is reduced by 17"), anything done to the target,
+-- and a percent other than attack speed. Returns { [stat] = average amount } or nil; the names
+-- are this table's, and each engine maps them to its own (ns.TBC_PROC_STAT, Whole.MISTS_WHILE;
+-- Forever and Classic Era price "Proc <name>" as <name>).
+ns.FV_HIT_GAP = 0.6
+ns.FV_WHILE = {   -- wording, stat, second stat; a longer wording before the one inside it
+  { "damage and healing done by magical spells and effects", "Spell Damage", "Healing Power" },
+  { "healing done by spells", "Healing Power" }, { "damage done by spells", "Spell Damage" },
+  { "spell power", "Spell Damage", "Healing Power" }, { "spell damage", "Spell Damage" },
+  { "melee and ranged attack power", "Attack Power" }, { "attack power", "Attack Power" },
+  { "critical strike rating", "Crit Rating" }, { "critical strike", "Crit Rating" },
+  { "haste rating", "Haste Rating" }, { "haste", "Haste Rating" },
+  { "mastery rating", "Mastery Rating" }, { "mastery", "Mastery Rating" },
+  { "dodge rating", "Dodge Rating" }, { "dodge", "Dodge Rating" },
+  { "parry rating", "Parry Rating" }, { "parry", "Parry Rating" },
+  { "block value of your shield", "Block Value" },
+  { "strength", "Strength" }, { "agility", "Agility" }, { "intellect", "Intellect" }, { "spirit", "Spirit" },
+}
+ns.fvWhile = function(low)
+  local use = low:sub(1, 4) == "use:"
+  local share
+  local dur = tonumber(low:match("for (%d+) sec")) or tonumber(low:match("lasts (%d+) sec"))
+  if not dur then return nil end
+  if use then
+    local n, unit = low:match("%((%d+) (%a+) cooldown%)")
+    n = tonumber(n)
+    if not n then return nil end
+    local cd = n * ((unit:sub(1, 3) == "min" and 60) or (unit:sub(1, 4) == "hour" and 3600) or (unit:sub(1, 3) == "sec" and 1) or 0)
+    if cd <= 0 then return nil end
+    share = math.min(1, dur / cd)
+  else
+    local pct, cd = low:match("%((%d+)%% chance, (%d+) sec cooldown%)")
+    local rppm = low:match("approximately ([%d%.]+) procs per minute")
+    if pct and tonumber(pct) > 0 then
+      share = math.min(1, dur / (tonumber(cd) + ns.FV_HIT_GAP * 100 / tonumber(pct)))
+    elseif tonumber(rppm) then
+      share = math.min(1, dur * tonumber(rppm) / 60)
+    else
+      return nil
+    end
+  end
+  if not (low:find("increas", 1, true) or low:find("grant", 1, true) or low:find("gain", 1, true)) then return nil end
+  if low:find("reduc", 1, true) or low:find("lower", 1, true) or low:find("enem", 1, true) or low:find("target", 1, true) then
+    return nil
+  end
+  local out
+  local speed = low:match("attack speed by (%d+)%%")
+  if speed then out = { Haste = tonumber(speed) * share } end
+  local rest = low:gsub("%%", " percent")        -- a percent is no amount of a stat
+  for _, w in ipairs(ns.FV_WHILE) do
+    local a, b, n = rest:find(w[1] .. " by up to (%d[%d,]*)")
+    if not a then a, b, n = rest:find(w[1] .. " by (%d[%d,]*)") end
+    if not a then a, b, n = rest:find("(%d[%d,]*) " .. w[1]) end
+    if a and rest:sub(b + 1, b + 8) ~= " percent" then
+      n = tonumber((n:gsub(",", "")))
+      if n then
+        out = out or {}
+        out[w[2]] = (out[w[2]] or 0) + n * share
+        if w[3] then out[w[3]] = (out[w[3]] or 0) + n * share end
+      end
+      rest = rest:sub(1, a - 1) .. " " .. rest:sub(b + 1)
+    end
+  end
+  return out
+end
+-- The same for a whole item (Mists, whose stats come from the item-stats call and not from its
+-- lines): what its tooltip's lines give for a while, or false. Remembered once the item has loaded.
+ns.whileSeen = {}
+ns.whileOf = function(link)
+  local x = ns.whileSeen[link]
+  if x ~= nil then return x end
+  scanTip:SetOwner(UIParent, "ANCHOR_NONE")
+  scanTip:ClearLines()
+  if not pcall(scanTip.SetHyperlink, scanTip, link) then return false end
+  local n = scanTip:NumLines()
+  x = false
+  for i = 2, n do
+    local fs = _G["StatCapScanTipTextLeft" .. i]
+    local text = fs and fs:GetText()
+    if type(text) == "string" and not (issecretvalue and issecretvalue(text)) then
+      for name, v in pairs(ns.fvWhile(ns.lower(text)) or {}) do
+        x = x or {}
+        x[name] = (x[name] or 0) + v
+      end
+    end
+  end
+  if n >= 2 then ns.whileSeen[link] = x end
+  return x
+end
+ns.TBC_PROC_STAT = { Strength = "strength", Agility = "agility", Intellect = "intellect", Spirit = "spirit",
+  ["Attack Power"] = "ap", ["Spell Damage"] = "spellPower", ["Healing Power"] = "healing", ["Haste Rating"] = "haste",
+  ["Crit Rating"] = "crit", ["Dodge Rating"] = "dodge", ["Block Value"] = "blockValue" }
 ns.TBC_STRIKES = {
   ["WARRIOR/Arms"] = 12, ["WARRIOR/Fury"] = 5, ["PALADIN/Retribution"] = 14,
   ["ROGUE/Assassination"] = 10, ["ROGUE/Combat"] = 12, ["ROGUE/Subtlety"] = 9,
@@ -1041,7 +1141,15 @@ local function statTableFromTooltip(link, patterns)
       else
         skip = low:match(LINES.socketBonus) ~= nil or low:match(LINES.setBonus) ~= nil
       end
-      if not skip then ns.ReadStatLine(low, patterns, t) end
+      -- a line that gives a stat only for a while counts the average (ns.fvWhile), never the
+      -- full amount as if it were the item's own
+      local awhile = not skip and ns.fvWhile and ns.fvWhile(low)
+      if awhile then
+        for name, v in pairs(awhile) do
+          local stat = ns.TBC_PROC_STAT[name]
+          if stat then t[stat] = (t[stat] or 0) + v end
+        end
+      elseif not skip then ns.ReadStatLine(low, patterns, t) end
       -- EMPTY sockets show as "Blue Socket" / "Yellow Socket" / etc. (a filled socket
       -- shows the gem's stat line instead, which the patterns above already count).
       local socketColor
@@ -3550,6 +3658,8 @@ do
         end
         if type(text) == "string" and not isSecretValue(text) then
           local low = ns.lower(text)
+          -- what a "Use:" line gives for a while, as its average (ns.fvWhile)
+          for name, v in pairs(ns.fvWhile(low) or {}) do out["Proc " .. name] = (out["Proc " .. name] or 0) + v end
           local pr = ns.fvProc
           local hit = (pr and pr ~= "" and low:sub(1, #pr) == pr and low:sub(#pr + 1))
             or low:match("^chance on hit:(.*)")
@@ -3620,7 +3730,7 @@ do
     -- what a "Chance on hit:" line gives for a while (ns.fvProcBuff) is worth what the stat is
     local buffed = name:match("^Proc (.+)$")
     if buffed then
-      if buffed == "Haste Rating" then return nil end       -- a rating: not a stat of these clients
+      if buffed:find(" Rating", 1, true) then return nil end       -- a rating: not a stat of these clients
       return ns.fvPrice(buffed, sd, w, link)
     end
     local price = BUDGET[name]
@@ -4370,6 +4480,10 @@ Whole.MISTS_WDPS_OTHER = { 1.5 }     -- a melee or ranged spec the table does no
 -- 2.6, 145 of 190 daggers at 1.8 and 122 of 232 ranged weapons at 3.0. So a weapon of that speed
 -- counts as before, and only an odd one - mostly a levelling weapon - moves.
 Whole.MISTS_SPEED = { two = 3.6, one = 2.6, dagger = 1.8, ranged = 3.0 }
+-- ns.fvWhile's names in this engine's (attack power is not a stat of a Mists item)
+Whole.MISTS_WHILE = { Strength = "Strength", Agility = "Agility", Intellect = "Intellect", Spirit = "Spirit",
+  ["Crit Rating"] = "Crit", ["Haste Rating"] = "Haste", ["Mastery Rating"] = "Mastery", ["Dodge Rating"] = "Dodge",
+  ["Parry Rating"] = "Parry", ["Spell Damage"] = "Spell Power" }
 -- The strikes a minute that hit for the weapon's own damage, by spec: an ESTIMATE from each
 -- strike's cooldown, not measured. A monk's strikes count the weapon's DPS and not its swing, a
 -- cat's and a bear's count neither, a tank has none.
@@ -4395,6 +4509,9 @@ function Whole.mistsStats(link)
     end
   end
   if not out.dps then out.dps = getWeaponDPS(link) end
+  -- what its lines give for a while (a "Use:", a proc with its chance and cooldown on the line):
+  -- kept apart from the item's own stats, which the character's base stats are worked out from
+  out.awhile = ns.whileOf and ns.whileOf(link) or nil
   return out
 end
 
@@ -4466,7 +4583,14 @@ end
 function Whole.mistsScore(ctx, link, st, offhand)
   local w, score = ctx.w, 0
   for name, v in pairs(st) do
-    if name ~= "dps" and not ctx.capped[name] then
+    if name ~= "dps" and type(v) == "number" and not ctx.capped[name] then
+      local wt = (name == "Spell Power") and w.Intellect or w[name]
+      score = score + v * (Whole.MISTS_BUDGET[name] or 1) * (wt or 0.1)
+    end
+  end
+  for name, v in pairs(st.awhile or {}) do      -- a stat for a while, at the stat's weight
+    name = Whole.MISTS_WHILE[name]
+    if name and not ctx.capped[name] then
       local wt = (name == "Spell Power") and w.Intellect or w[name]
       score = score + v * (Whole.MISTS_BUDGET[name] or 1) * (wt or 0.1)
     end
