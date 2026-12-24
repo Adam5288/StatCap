@@ -77,7 +77,7 @@ end
 -- game, 24 Dec 2026). Only a reading that found something is kept - an item the client has not
 -- loaded yet reads empty and is asked again. ns.Forget empties the store when what a tooltip
 -- says can change with the reader (a new level, a talent, a new world) and when it grows large.
-ns.seen = { stats = {}, dps = {}, mists = {}, item = {} }
+ns.seen = { stats = {}, dps = {}, mists = {}, item = {}, fx = {} }
 ns.seenN = 0
 ns.Forget = function()
   for _, t in pairs(ns.seen) do wipe(t) end
@@ -107,6 +107,44 @@ ns.guardTail = function(what, ok, a, b, c)
 end
 ns.Guard = function(what, fn, ...)
   return ns.guardTail(what, pcall(fn, ...))
+end
+-- "Not an upgrade" is a verdict, and it is only given on an item the engine could judge whole:
+-- an item whose worth is a proc or a Use effect that no reader counts would get a confident grey
+-- loss against a piece with plain stats. An effect line opens with Equip:, Use: or Chance on hit:
+-- (the client's own words for them too). The readers that go by the tooltip's lines (TBC, Forever,
+-- Classic Era) note per item whether such a line gave them nothing (ns.fxUnread); Mists and retail
+-- read the game's stat table instead and cannot tell, so there an item with any effect line gets
+-- no grey line (ns.fxAny). Upgrades are said as before.
+ns.fxUnread = {}
+ns.fxLine = function(low)
+  if low:sub(1, 6) == "equip:" or low:sub(1, 4) == "use:" or low:sub(1, 14) == "chance on hit:" then return true end
+  if not ns.fxWords then
+    ns.fxWords = {}
+    for _, g in ipairs({ "ITEM_SPELL_TRIGGER_ONEQUIP", "ITEM_SPELL_TRIGGER_ONUSE", "ITEM_SPELL_TRIGGER_ONPROC" }) do
+      local w = rawget(_G, g)
+      if type(w) == "string" and w ~= "" then ns.fxWords[#ns.fxWords + 1] = ns.lower(w) end
+    end
+  end
+  for _, w in ipairs(ns.fxWords) do
+    if low:sub(1, #w) == w then return true end
+  end
+  return false
+end
+ns.fxSum = function(t)
+  local n = 0
+  for _, v in pairs(t) do n = n + 1 + (type(v) == "number" and v or 0) end
+  return n
+end
+-- a weapon's chance-on-hit line is read apart from its stats (ns.weaponExtras)
+ns.fxProcRead = function(low)
+  if not ns.fvProcDamage then return false end
+  local w = rawget(_G, "ITEM_SPELL_TRIGGER_ONPROC")
+  w = type(w) == "string" and w ~= "" and ns.lower(w) or nil
+  local hit = low:match("^chance on hit:(.*)") or (w and low:sub(1, #w) == w and low:sub(#w + 1)) or nil
+  if not hit then return false end
+  if (ns.fvProcDamage(hit) or 0) > 0 then return true end
+  local buff, extra = ns.fvProcBuff(hit)
+  return (type(buff) == "table" and next(buff) ~= nil) or (extra ~= nil and extra ~= false)
 end
 -- The game's own stat table for an item (GetItemStats), read once per link.
 ns.itemStats = function(link)
@@ -1197,11 +1235,14 @@ local function statTableFromTooltip(link, patterns)
   scanTip:ClearLines()
   if not pcall(scanTip.SetHyperlink, scanTip, link) then return t end
   local english = (patterns == PARSE)
+  if ns.fxUnread and link then ns.fxUnread[link] = false end
   for i = 2, scanTip:NumLines() do   -- skip line 1 (the item name)
     local fs = _G["StatCapScanTipTextLeft" .. i]
     local text = fs and fs:GetText()
     if text then
       local low = ns.lower(text)
+      local fx = ns.fxLine and link and ns.fxLine(low)
+      local was = fx and ns.fxSum(t)
       -- Skip CONDITIONAL lines - stats you don't actually have by equipping this item:
       --   "Socket Bonus: +6 Attack Power"  -> only pays out once the right gems are in
       --                                       (and the empty-socket credit below already
@@ -1239,6 +1280,7 @@ local function statTableFromTooltip(link, patterns)
       if armor then t.armor = (t.armor or 0) + (tonumber((armor:gsub("[,%.]", ""))) or 0) end
       local block = low:match(english and "^(%d+) block$" or LINES.block)
       if block then t.blockValue = (t.blockValue or 0) + (tonumber((block:gsub("[,%.]", ""))) or 0) end
+      if fx and ns.fxSum(t) == was and not ns.fxProcRead(low) then ns.fxUnread[link] = true end
     end
   end
   return t
@@ -2076,7 +2118,7 @@ local function verdictOf(r)
   -- another spec's weapon, and never for what you wear (evalItem names no verdict there).
   -- /stc down turns the line off. The fourth return tells the callers it is no upgrade.
   if p <= 0 then
-    if r.offspec or (StatCapDB and StatCapDB.down == false) then return nil end
+    if r.offspec or r.quietDown or (StatCapDB and StatCapDB.down == false) then return nil end
     if not r.share or math.abs(p) < 0.05 then return "Not an upgrade", "9d9d9d", 0.62, 0.62, 0.62, "down" end
     return string.format("Not an upgrade  (%.1f%% overall)", math.max(p, -999)), "9d9d9d", 0.62, 0.62, 0.62, "down"
   end
@@ -2246,6 +2288,31 @@ ns.AddWhy = function(tt, r, link, resize)
   if resize then tt:Show() end
 end
 
+-- Does the item have an effect line at all? (Mists and retail: see ns.fxUnread.)
+ns.fxAny = function(link)
+  local seen = ns.seen.fx
+  if seen[link] ~= nil then return seen[link] end
+  scanTip:SetOwner(UIParent, "ANCHOR_NONE")
+  scanTip:ClearLines()
+  if not pcall(scanTip.SetHyperlink, scanTip, link) then return false end
+  local n, any = scanTip:NumLines(), false
+  for i = 2, n do
+    local fs = _G["StatCapScanTipTextLeft" .. i]
+    local text = fs and fs:GetText()
+    if type(text) == "string" and not (issecretvalue and issecretvalue(text)) and ns.fxLine(ns.lower(text)) then
+      any = true
+      break
+    end
+  end
+  if n > 1 then ns.Remember(seen, link, any) end   -- an item the client has not loaded yet is asked again
+  return any
+end
+ns.DownSilent = function(link)
+  if type(link) ~= "string" then return false end
+  if MISTS or RETAIL then return ns.fxAny(link) and true or false end
+  return ns.fxUnread[link] == true
+end
+
 -- The panel follows the item under the mouse (TBC names it on its compare line), and a hover is also
 -- when a number that no event announces gets read again. Neither is done on the tooltip's own time:
 -- the refresh is the debounced one, asked for when the item under the mouse is a new one - at once
@@ -2266,6 +2333,7 @@ local function AddVerdict(tt, link, resize, guarded)
   if not link then RestoreHintFonts(); return end
   if tt.scLink == link then return end   -- our line is on this tooltip already: nothing new to reckon
   local r = evalItem(link)
+  if r and ns.DownSilent and ns.DownSilent(link) then r.quietDown = true end
   UI.hover = r
   if UI.hoverLink ~= link then
     UI.hoverLink = link
@@ -4198,6 +4266,7 @@ do
   -- Everything one item gives: { [stat name] = amount, dps = n, speed = n, proc = damage }
   ns.ForeverItemStats = function(link)
     local out = {}
+    if ns.fxUnread and link then ns.fxUnread[link] = false end
     local stats = safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
     if type(stats) == "table" then
       for key, v in pairs(stats) do
@@ -4228,6 +4297,8 @@ do
         end
         if type(text) == "string" and not isSecretValue(text) then
           local low = ns.lower(text)
+          local fx = ns.fxLine and link and ns.fxLine(low)
+          local was = fx and ns.fxSum(out)
           -- what a "Use:" line gives for a while, as its average (ns.fvWhile)
           for name, v in pairs(ns.fvWhile(low) or {}) do out["Proc " .. name] = (out["Proc " .. name] or 0) + v end
           local pr = ns.fvProc
@@ -4273,6 +4344,14 @@ do
               elseif not out[p[2]] then out[p[2]] = n end
               break
             end
+          end
+          -- an effect line that added nothing, and is not a stat the game's table gave already
+          if fx and ns.fxSum(out) == was then
+            local known
+            for _, p in ipairs(FALLBACK) do
+              if low:match(p[1]) then known = true; break end
+            end
+            if not known then ns.fxUnread[link] = true end
           end
         end
       end
