@@ -3270,6 +3270,29 @@ do
     return m
   end
 
+  -- Below the level cap a tree is judged by its class's leveling list (D.era.leveling), where
+  -- the class has one for it: the tree's own data with the list, the note and the source
+  -- line swapped. AUTO only - MANUAL browses the level-60 lists as they are - and
+  -- /stc leveling turns it off for the player who gears for 60 on the way up.
+  ns.fvLevelCache = {}
+  ns.fvLevelingSd = function(class, spec, sd)
+    if not sd or (StatCapDB and (StatCapDB.manual or StatCapDB.leveling == false)) then return sd end
+    local lv = tonumber(desecret(safe(UnitLevel, "player"))) or 0
+    if lv <= 0 or lv >= (tonumber(safe(GetMaxPlayerLevel)) or 60) then return sd end
+    local l = D.era and D.era.leveling and D.era.leveling[class or ""]
+    if not l or (l.trees and not l.trees[spec or ""]) then return sd end
+    local key = class .. "/" .. tostring(spec)
+    local c = ns.fvLevelCache[key]
+    if not c or c.base ~= sd.stats then
+      local m = {}
+      for k, v in pairs(sd) do m[k] = v end
+      m.stats, m.notes, m.source, m.leveling = l.stats, l.notes, l.source, true
+      c = { base = sd.stats, sd = m }
+      ns.fvLevelCache[key] = c
+    end
+    return c.sd
+  end
+
   -- Class, spec name, spec data, detected spec. AUTO = the tree with the most points (a feral
   -- druid in Bear Form gets the bear list); MANUAL browses like on every other client.
   ns.ForeverPick = function()
@@ -3296,7 +3319,7 @@ do
       local pcd = E.classes[pc or ""]
       ps = (pcd and pcd.specs[db.manualSpec or ""] and db.manualSpec) or (pcd and pcd.specOrder[1])
     end
-    return pc, ps, ns.ForeverSpec(pc, ps), detected
+    return pc, ps, ns.fvLevelingSd(pc, ps, ns.ForeverSpec(pc, ps)), detected
   end
 
   -- What one point of a stat costs on a Vanilla-style item, against one point of a primary
@@ -4167,12 +4190,12 @@ local function RefreshForever()
     -- note stays out, because its numbers and talents are Classic's, not Forever's.
     -- The weapon-damage clause is for the trees that swing or shoot; the last sentence names
     -- the rows no item is counted for, so the line above it promises nothing it does not do.
-    (#list > 0) and ("STAT LIST. " .. (ownList and ((sd.notes or "") .. " " .. sd.source)
+    (#list > 0) and ("STAT LIST. " .. ((ownList or sd.leveling) and ((sd.notes or "") .. " " .. sd.source)
         or ((sd.source and (sd.source .. " ") or "") .. "Forever's launch guides have no settled order " ..
           "for this tree yet, so the Classic order stands in for now.")) ..
       " The list above and the upgrade line on item tooltips follow that order" ..
       ((sd.attack == "melee" or sd.attack == "ranged" or sd.attack == "hybrid") and " - with weapon damage first for melee and " ..
-        "hunters, as Forever's guides put it" or "") .. "." .. uncounted)
+        "hunters, as " .. (sd.leveling and "the leveling" or "Forever's") .. " guides put it" or "") .. "." .. uncounted)
       or "STAT LIST. Spend a talent point and StatCap reads your tree from it - or pick one with the " ..
       "buttons above. Upgrade lines on item tooltips follow the list of your tree.",
   }
@@ -7213,6 +7236,11 @@ SlashCmdList["STATCAP"] = function(msg)
     StatCapDB.point, StatCapDB.x, StatCapDB.y = "CENTER", 0, 0
     if UI.frame then UI.frame:ClearAllPoints(); UI.frame:SetPoint("CENTER") end
     print("|cffffd100StatCap|r: position reset.")
+  elseif msg == "leveling" then
+    StatCapDB.leveling = (StatCapDB.leveling == false) and nil or false
+    print("|cffffd100StatCap|r: below the level cap your class's leveling list "
+      .. (StatCapDB.leveling == false and "is off - the level-60 list judges." or "judges (AUTO only)."))
+    if Refresh then Refresh() end
   elseif msg == "why" then
     local nxt = { shift = "always", always = "off", off = "shift" }
     StatCapDB.why = nxt[StatCapDB.why or "shift"]
