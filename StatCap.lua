@@ -3186,14 +3186,34 @@ end
 -- The list a spec is judged by is handed out through ns.OwnOrder wherever an engine or a panel
 -- fetches it: the guide's own table, or a stand-in with the same fields and the player's order.
 ------------------------------------------------------------------------
-ns.OwnKey = function(class, spec)
+ns.OwnKey = function(class, spec, leveling)
   return tostring(UnitName and UnitName("player") or "?") .. "-" .. tostring(GetRealmName and GetRealmName() or "?")
-    .. ":" .. tostring(class) .. "/" .. tostring(spec)
+    .. ":" .. tostring(class) .. "/" .. tostring(spec) .. (leveling and "/leveling" or "")
 end
 ns.ownProxy = {}
+-- The saved order is matched against the list it stands in for, every time it is used: a class's
+-- leveling list and its level-60 list are different lists (each has its own saved order), and a
+-- guide's list can gain or lose a stat with an update. The stats the list still has keep the
+-- player's order among themselves; a stat the list has gained stays where the guide puts it (it
+-- was priced as "not on the list" before, 24 Dec 2026); one the list no longer has is dropped.
 ns.OwnOrder = function(sd, class, spec)
-  local own = sd and StatCapDB and StatCapDB.own and StatCapDB.own[ns.OwnKey(class, spec)]
+  local own = sd and StatCapDB and StatCapDB.own and StatCapDB.own[ns.OwnKey(class, spec, sd.leveling)]
   if type(own) ~= "table" or #own == 0 then return sd end
+  local base = sd.stats
+  if type(base) == "table" and type(base[1]) == "string" then
+    local has, kept, taken = {}, {}, {}
+    for _, name in ipairs(base) do has[name] = true end
+    for _, name in ipairs(own) do
+      if has[name] and not taken[name] then taken[name] = true; kept[#kept + 1] = name end
+    end
+    local merged, k, same = {}, 0, true
+    for i, name in ipairs(base) do
+      if taken[name] then k = k + 1; merged[i] = kept[k] else merged[i] = name end
+      if merged[i] ~= name then same = false end
+    end
+    if same then return sd end      -- nothing of the player's own is left in it: the guide's order
+    own = merged
+  end
   local id = tostring(sd) .. "|" .. table.concat(own, ",")
   local px = ns.ownProxy[id]
   if not px then
@@ -3216,13 +3236,13 @@ ns.OwnMove = function(idx, dir)
   for i, name in ipairs(st.list) do new[i] = name end
   new[idx], new[j] = new[j], new[idx]
   StatCapDB.own = StatCapDB.own or {}
-  StatCapDB.own[ns.OwnKey(st.class, st.spec)] = new
+  StatCapDB.own[ns.OwnKey(st.class, st.spec, st.leveling)] = new
   ns.OwnChanged()
 end
 ns.OwnReset = function()
   local st = UI.ownState
   if not (st and StatCapDB.own) then return end
-  StatCapDB.own[ns.OwnKey(st.class, st.spec)] = nil
+  StatCapDB.own[ns.OwnKey(st.class, st.spec, st.leveling)] = nil
   ns.OwnChanged()
 end
 -- The arrows beside the rows of the list just drawn. list: the stats in the order shown;
@@ -3234,7 +3254,8 @@ UI.OwnControls = function(list, class, spec, sd, offset)
   offset = offset or 0
   local _, mine = UnitClass("player")
   local on = (list and sd and class == mine and #list > 1) and true or false
-  UI.ownState = on and { list = list, class = class, spec = spec, own = sd.ownOrder and true or false } or nil
+  UI.ownState = on and { list = list, class = class, spec = spec, own = sd.ownOrder and true or false,
+                         leveling = sd.leveling and true or false } or nil
   for i = 1, PRIO_MAX do
     local b, idx = UI.ownBtns[i], i - offset
     if on and idx >= 1 and idx <= #list then
@@ -6098,6 +6119,7 @@ UI.RefreshEra = function()
     if UI.OwnResetRow then y = UI.OwnResetRow(y) end
   else
     UI.prioHeader:Hide()
+    if UI.ownReset then UI.ownReset:Hide() end   -- no list, no way back to show
   end
   if UI.BagUpgrades then y = UI.BagUpgrades(y) end
   UI.frame:SetHeight(math.max(-y + PAD, 300))
