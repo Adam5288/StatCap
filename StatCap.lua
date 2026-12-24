@@ -2729,7 +2729,7 @@ local function MakeBar(parent)
   -- after layout - re-place on size change instead of guessing.
   local mark = bar:CreateTexture(nil, "OVERLAY")
   mark:SetColorTexture(1, 0.85, 0.3, 1)
-  mark:SetSize(2, 14)
+  mark:SetSize(2, 13)      -- two whole pixels over and under the 9 px bar
   mark:Hide()
   bar.mark = mark
   bar:SetScript("OnSizeChanged", function(self, w)
@@ -3107,6 +3107,13 @@ UI.DressRow = function(f, t, i)
     if name then
       setText(self, name)
       val:SetText("|cffffffff" .. v .. "|r")
+      return
+    end
+    -- two numbers on one grey row ("Crit  melee 5% / spell 3%"): the pair goes to the column together
+    name, v = text:match("^(|cffaaaaaa[^|]-)  (%l+ |cff%x%x%x%x%x%x[^|]-|r / %l+ |cff%x%x%x%x%x%x[^|]-|r)|r$")
+    if name then
+      setText(self, name .. "|r")
+      val:SetText("|cffaaaaaa" .. v .. "|r")
     else
       setText(self, text)
       val:SetText("")
@@ -3150,7 +3157,7 @@ UI.Rule = function(key)
   end
   local w = h:IsShown() and (h:GetStringWidth() or 0) or 0
   local room = (f:GetWidth() or 268) - 2 * PAD - w - 8
-  if w > 0 and room > 16 and (h:GetStringHeight() or 0) < 18 then
+  if w > 0 and room > 40 and (h:GetStringHeight() or 0) < 18 then      -- (a stub of a rule is worse than none)
     r:ClearAllPoints()
     r:SetPoint("LEFT", h, "LEFT", w + 8, -1)
     r:SetWidth(room)
@@ -3160,7 +3167,7 @@ UI.Rule = function(key)
   end
 end
 UI.Dress = function()
-  UI.Rule("prioHeader"); UI.Rule("capHeader"); UI.Rule("compareHeader")
+  UI.Rule("prioHeader"); UI.Rule("capHeader"); UI.Rule("compareHeader"); UI.Rule("fvHitHeader")
 end
 
 local function BuildUI()
@@ -3232,12 +3239,6 @@ local function BuildUI()
   UI.autoBtn = MakeButton(row1, function() UI.toggleMode() end)
   -- No tooltip here on purpose: a button labelled AUTO / MANUAL explains itself,
   -- and a four-line panel covering the window to say so was just in the way.
-  UI.autoBtn:SetScript("OnEnter", function(self)
-    self:SetBackdropColor(0.28, 0.28, 0.34, 1)
-  end)
-  UI.autoBtn:SetScript("OnLeave", function(self)
-    self:SetBackdropColor(0.18, 0.18, 0.22, 0.9)
-  end)
   UI.row1 = row1
 
   -- Selector row 2: context
