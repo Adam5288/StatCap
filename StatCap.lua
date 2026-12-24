@@ -129,20 +129,38 @@ end
 -- runs for every item the mouse passes, and a badge for every bag slot. The call is protected;
 -- the first fault of each kind goes to the game's error handler (the error window and BugSack
 -- show it once, with file and line), the rest are counted. /stc dump lists the counts.
+-- Each different fault text is reported once (five texts per kind at the most), with the stack
+-- of the place it happened - taken while that stack still stands, which is why the call goes
+-- through xpcall and a fixed thunk (Lua 5.1's xpcall passes no arguments on; the arguments wait
+-- in four fields and are read at once, so a guarded call inside a guarded call is safe).
+-- ns.faulted tells the caller that the nil it got is a fault and not an answer.
 ns.faults = {}
+ns.faultSaid = {}
+ns.guardErr = function(msg)
+  ns.guardStack = (type(debugstack) == "function" and debugstack(2, 12, 0))
+    or (type(debug) == "table" and debug.traceback and debug.traceback("", 2)) or ""
+  return msg
+end
+ns.guardCall = function() return ns.gF(ns.gA, ns.gB, ns.gC, ns.gD) end
 ns.guardTail = function(what, ok, a, b, c)
   if ok then return a, b, c end
-  local n = (ns.faults[what] or 0) + 1
-  ns.faults[what] = n
-  if n == 1 then
-    ns.faults[what .. " said"] = tostring(a)
+  ns.faulted = true
+  ns.faults[what] = (ns.faults[what] or 0) + 1
+  local text = tostring(a)
+  local said = ns.faultSaid[what]
+  if not said then said = { n = 0 }; ns.faultSaid[what] = said end
+  if not said[text] and said.n < 5 then
+    said[text], said.n = true, said.n + 1
+    ns.faults[what .. " said"] = text
     local h = type(geterrorhandler) == "function" and geterrorhandler()
-    if type(h) == "function" then h("StatCap (" .. what .. "): " .. tostring(a)) end
+    if type(h) == "function" then h("StatCap (" .. what .. "): " .. text .. "\n" .. tostring(ns.guardStack or "")) end
   end
   return nil
 end
-ns.Guard = function(what, fn, ...)
-  return ns.guardTail(what, pcall(fn, ...))
+ns.Guard = function(what, fn, a, b, c, d)
+  ns.faulted = false
+  ns.gF, ns.gA, ns.gB, ns.gC, ns.gD = fn, a, b, c, d
+  return ns.guardTail(what, xpcall(ns.guardCall, ns.guardErr))
 end
 -- "Not an upgrade" is a verdict, and it is only given on an item the engine could judge whole:
 -- an item whose worth is a proc or a Use effect that no reader counts would get a confident grey
@@ -2099,7 +2117,12 @@ local function bagUpgradePct(link, list)
   local c = bagCache[link]
   if c == nil then
     local r
-    if ns.Guard then r = ns.Guard("badge", evalItem, link) else r = evalItem(link) end
+    if ns.Guard then
+      r = ns.Guard("badge", evalItem, link)
+      if ns.faulted then return nil end      -- a fault is no answer: nothing is kept, the badge is asked again
+    else
+      r = evalItem(link)
+    end
     local p = shownPct(r)
     -- pct == nil with a positive gain means the slot is EMPTY -> big upgrade
     -- our badges mark YOUR build's gear; another spec's weapon gets only its
