@@ -3068,6 +3068,9 @@ ns.BagUpgradeList = function()
   local key = tostring(curCtx.role) .. tostring(curCtx.weights) .. tostring(curCtx.context) .. tostring(ns.fvSd)
     .. tostring(curCtx.retailSd) .. tostring(ns.bagListKey and ns.bagListKey() or "")
   if not ns.bagListDirty and ns.bagList and ns.bagList.key == key then return ns.bagList end
+  -- In a fight the ratings move with every proc and each move redraws the panel; what lies in
+  -- the bags is the same, and nobody swaps gear from this list mid-fight. The list waits.
+  if ns.bagList and type(UnitAffectingCombat) == "function" and UnitAffectingCombat("player") then return ns.bagList end
   local getLink = (C_Container and C_Container.GetContainerItemLink) or rawget(_G, "GetContainerItemLink")
   local getSlots = (C_Container and C_Container.GetContainerNumSlots) or rawget(_G, "GetContainerNumSlots")
   local list, seen = { key = key }, {}
@@ -7764,6 +7767,7 @@ if ns.ERA then
 end
 -- Shift pressed over an item already on screen: the reckoning joins the tooltip that is up.
 pcall(ev.RegisterEvent, ev, "BAG_UPDATE_DELAYED")           -- the panel lists the upgrades in the bags
+pcall(ev.RegisterEvent, ev, "PLAYER_REGEN_ENABLED")         -- ... and reads them again when a fight is over
 if pcall(ev.RegisterEvent, ev, "MODIFIER_STATE_CHANGED") then
   ns.OnModifier = function()
     local tt = GameTooltip
@@ -7779,7 +7783,8 @@ ev:SetScript("OnEvent", function(_, event, arg1)
   -- a new level, a talent, a spec or a new world can change what an item's tooltip says to this
   -- character; a rating, a gear swap, a bag or a skill point cannot (the link is the same item)
   if event ~= "COMBAT_RATING_UPDATE" and event ~= "PLAYER_EQUIPMENT_CHANGED" and event ~= "BAG_UPDATE_DELAYED"
-     and event ~= "SKILL_LINES_CHANGED" and event ~= "UPDATE_SHAPESHIFT_FORM" and ns.Forget then
+     and event ~= "SKILL_LINES_CHANGED" and event ~= "UPDATE_SHAPESHIFT_FORM" and event ~= "PLAYER_REGEN_ENABLED"
+     and ns.Forget then
     ns.Forget()
   end
   if FOREVER and event ~= "ADDON_LOADED" and event ~= "COMBAT_RATING_UPDATE" then ns.foreverTalents = nil end
