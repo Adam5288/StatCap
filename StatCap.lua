@@ -4433,6 +4433,17 @@ do
             for _, p in ipairs(FALLBACK) do
               if low:match(p[1]) then known = true; break end
             end
+            -- ... nor a line that only says in words what the game's own table gave as a number
+            -- ("Equip: +62 Attack Power." comes with the item's stats on these clients)
+            if not known and type(stats) == "table" then
+              for num in low:gmatch("%d+[%.,]?%d*") do
+                local want = tonumber((num:gsub(",", ".")))
+                for _, sv in pairs(stats) do
+                  if want and tonumber(desecret(sv)) == want then known = true; break end
+                end
+                if known then break end
+              end
+            end
             if not known then ns.fxUnread[link] = true end
           end
         end
