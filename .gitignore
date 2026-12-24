@@ -16,3 +16,6 @@ Thumbs.db
 
 # Python bytecode (the tests import Tools/gen_forever_data.py)
 __pycache__/
+
+# Built by Tools/release_notes.py for one run, never kept
+RELEASE_NOTES.md

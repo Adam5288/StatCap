@@ -516,7 +516,7 @@ end
 -- UI
 ------------------------------------------------------------------------
 local UI = {}
-local PRIO_MAX, BAR_MAX = 8, 6   -- classic needs 4 (def + uncrush + hit + exp); Forever up to 6 (2 hit + 3 weapons + defense)
+local PRIO_MAX, BAR_MAX = 9, 6   -- nine stats on Mists (Protection Warrior, Blood DK); classic needs 4 (def + uncrush + hit + exp); Forever up to 6 (2 hit + 3 weapons + defense)
 local PAD = 12
 
 ------------------------------------------------------------------------
@@ -653,8 +653,11 @@ local NO_WEAPON = {
   EVOKER      = wset(W.AXE2, W.MACE2, W.SWORD2, W.POLE, W.BOW, W.GUN, W.XBOW, W.THROWN,
                      W.WAND, W.GLAIVE),
 }
-if RETAIL then
-  NO_WEAPON.ROGUE[W.AXE1] = nil   -- one-handed axes are a rogue weapon since Wrath
+-- One-handed axes are a rogue weapon since Wrath: retail, and Mists Classic, which is not
+-- RETAIL in this file. Forever lets its rogues use them too, Vanilla rules or not (its
+-- SkillRaceClassInfo gives Axes to warriors and rogues, build 1.60.1.71619; Era's does not).
+if RETAIL or MISTS then
+  NO_WEAPON.ROGUE[W.AXE1] = nil
 end
 
 -- What the class can NEVER put on or pick up - a different question from off-type
@@ -1420,7 +1423,9 @@ end
 -- to be scored on its own as well (ilvl x 10), which made every item weigh about the
 -- same and is no measure of how much stronger it makes you. Returns the score and
 -- the primary stat it carries, which the whole character needs to find its own base.
-local function retailItemScore(link, sd)
+-- parts, sign: a table that takes each stat's points (times sign), for the reckoning the
+-- tooltip shows - the new item with +1, the one it replaces with -1.
+local function retailItemScore(link, sd, parts, sign)
   local score, prim = 0, 0
   local stats = safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
   if type(stats) == "table" then
@@ -1429,14 +1434,19 @@ local function retailItemScore(link, sd)
     else prim = stats.ITEM_MOD_INTELLECT_SHORT end
     prim = tonumber(prim) or 0
     score = score + prim * 1.0
+    if parts and prim ~= 0 then parts[sd.primary] = (parts[sd.primary] or 0) + sign * prim end
     -- Secondary weights by priority rank: #1 = 0.82, #2 = 0.64, #3 = 0.46, #4 = 0.28
     local w = {}
     for i, st in ipairs(sd.stats or {}) do w[st] = 1.0 - i * 0.18 end
     for key, statName in pairs(RETAIL_MOD) do
       local v = stats[key]
-      if v and w[statName] then score = score + v * w[statName] end
+      if v and w[statName] then
+        score = score + v * w[statName]
+        if parts then parts[statName] = (parts[statName] or 0) + sign * v * w[statName] end
+      end
     end
     score = score + num(stats.ITEM_MOD_STAMINA_SHORT) * 0.05
+    if parts then parts.Stamina = (parts.Stamina or 0) + sign * num(stats.ITEM_MOD_STAMINA_SHORT) * 0.05 end
   end
   return score, prim
 end
@@ -1485,6 +1495,43 @@ do
 end
 
 Whole.RETAIL_PRIMARY = { Strength = 1, Agility = 2, Intellect = 4 }   -- UnitStat's order
+
+-- The rows of a reckoning (ns.AddWhy shows them): each stat's points as a percent of the whole
+-- character, to the nearest tenth, the biggest first; what it was measured against by name.
+function Whole.whyRows(parts, total, against)
+  local why = { vs = #against > 0 and table.concat(against, " + ") or nil, rows = {} }
+  for stat, pts in pairs(parts) do
+    local pct = pts / total * 1000
+    pct = (pct >= 0 and math.floor(pct + 0.5) or math.ceil(pct - 0.5)) / 10
+    if pct ~= 0 then why.rows[#why.rows + 1] = { stat, pct } end
+  end
+  table.sort(why.rows, function(a, b)
+    if math.abs(a[2]) ~= math.abs(b[2]) then return math.abs(a[2]) > math.abs(b[2]) end
+    return a[1] < b[1]
+  end)
+  return why
+end
+
+-- Retail weapon damage. A Strength or Agility spec's strikes scale with attack power, and the
+-- game adds the weapon to it: six attack power per point of weapon DPS, which is six points of
+-- the main stat. With a weapon in each hand it is (main hand + half the off hand) x 2/3 x 6.
+-- So the hands are valued together, as the pair they are: a new off-hand also changes what the
+-- main hand gives. Until 24 Dec 2026 none of it was counted, and a weapon read at about a
+-- quarter of what it is worth. An Intellect spec casts: its weapon is its stats.
+Whole.RETAIL_WEAPON_AP = 6
+function Whole.retailDps(link, sd)
+  if not link or (sd.primary ~= "Strength" and sd.primary ~= "Agility") then return nil end
+  local loc = select(4, GetItemInfoInstant(link))
+  if not (MELEE_WEAPONS[loc] or RANGED_WEAPONS[loc]) then return nil end
+  local stats = safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
+  local dps = type(stats) == "table" and stats.ITEM_MOD_DAMAGE_PER_SECOND_SHORT
+  if issecretvalue and issecretvalue(dps) then dps = nil end
+  return tonumber(dps) or getWeaponDPS(link)
+end
+function Whole.retailWeapon(mh, oh)
+  if oh then return ((mh or 0) + oh / 2) * (2 / 3) * Whole.RETAIL_WEAPON_AP end
+  return (mh or 0) * Whole.RETAIL_WEAPON_AP
+end
 -- Retail: the worn gear scored as above, plus the primary stat the character has
 -- without it. Counted again only when a worn item, the sheet or the spec changes.
 function Whole.retail(sd)
@@ -1505,6 +1552,8 @@ function Whole.retail(sd)
     end
   end
   local total = gear + math.max(0, eff[idx] - wornPrim)
+    + Whole.retailWeapon(Whole.retailDps(GetInventoryItemLink("player", 16), sd),
+                         Whole.retailDps(GetInventoryItemLink("player", 17), sd))
   curCtx.wholeRetail = { key = key, total = total }
   return total
 end
@@ -1562,20 +1611,49 @@ local function retailEvalItem(link)
   -- What it competes with: both hands together, or the weaker of two slots. Of two that
   -- score the same, an empty one wins. "Empty" means no item at all: a worn item that
   -- scores nothing for this spec is still worn, and replacing it is no empty slot.
-  local eqScore, empty
-  for _, slot in ipairs(slots) do
-    local eqLink = GetInventoryItemLink("player", slot)
-    local sc = eqLink and retailItemScore(eqLink, sd) or 0   -- empty slot scores 0
-    if combined then
-      eqScore, empty = (eqScore or 0) + sc, empty ~= false and not eqLink
-    elseif not eqScore or sc < eqScore or (sc == eqScore and not eqLink) then
-      eqScore, empty = sc, not eqLink
+  -- Weapon damage is the hands together, before and after (Whole.retailWeapon).
+  local newDps = Whole.retailDps(link, sd)
+  local mhDps = Whole.retailDps(GetInventoryItemLink("player", 16), sd)
+  local ohDps = Whole.retailDps(GetInventoryItemLink("player", 17), sd)
+  local before = Whole.retailWeapon(mhDps, ohDps)
+  local delta, empty, best, weapon
+  if combined then
+    local eqScore = 0
+    empty = true
+    for _, slot in ipairs(slots) do
+      local eqLink = GetInventoryItemLink("player", slot)
+      if eqLink then eqScore, empty = eqScore + retailItemScore(eqLink, sd), false end
+    end
+    weapon = newDps and Whole.retailWeapon(newDps) - before or 0
+    delta = itemScore - eqScore + weapon
+  else
+    for _, slot in ipairs(slots) do
+      local eqLink = GetInventoryItemLink("player", slot)
+      local sc = eqLink and retailItemScore(eqLink, sd) or 0   -- empty slot scores 0
+      local after = before
+      if slot == 16 and newDps then after = Whole.retailWeapon(newDps, ohDps)
+      elseif slot == 17 then after = Whole.retailWeapon(mhDps, newDps) end
+      local d = itemScore - sc + (after - before)
+      if not delta or d > delta or (d == delta and not eqLink) then delta, empty, best, weapon = d, not eqLink, slot, after - before end
     end
   end
-  local delta = itemScore - (eqScore or 0)
-  local share = Whole.share(delta, Whole.retail(sd))
+  local total = Whole.retail(sd)
+  local share = Whole.share(delta, total)
   if not share then return nil end
-  return { name = name, delta = delta, share = share, pct = (not empty) and share or nil }
+  -- The reckoning: the same scoring once more, the new item added and the worn one taken
+  -- away, and the two hands' weapon damage as the one row it is.
+  local parts, against = {}, {}
+  retailItemScore(link, sd, parts, 1)
+  for _, slot in ipairs(combined and slots or { best }) do
+    local eqLink = GetInventoryItemLink("player", slot)
+    if eqLink then
+      retailItemScore(eqLink, sd, parts, -1)
+      against[#against + 1] = GetItemInfo(eqLink) or (eqLink:match("%[(.-)%]")) or "item"
+    end
+  end
+  if weapon and weapon ~= 0 then parts["Weapon damage"] = weapon end
+  return { name = name, delta = delta, share = share, pct = (not empty) and share or nil,
+           why = Whole.whyRows(parts, total, against) }
 end
 
 -- The whole character on the classic engine (TBC): everything worn, scored with the
@@ -2023,6 +2101,29 @@ local function ApplyGemHints(tt, link, worthGemming)
   end
 end
 
+-- The reckoning under the upgrade line: what the item was measured against, and what each
+-- stat adds or takes, in the same percent of the whole character. Shown while Shift is held
+-- (the key that opens the comparison too), always, or never: /stc why steps through the three.
+ns.AddWhy = function(tt, r, link, resize)
+  local why = r and r.why
+  if not why or #why.rows == 0 or tt.scWhy == link then return end
+  local mode = StatCapDB and StatCapDB.why
+  if mode == "off" or not (mode == "always" or (IsShiftKeyDown and IsShiftKeyDown())) then return end
+  tt.scWhy = link
+  tt:AddLine("against " .. (why.vs or "an empty slot"), 0.6, 0.6, 0.6)
+  local other = 0
+  for i, row in ipairs(why.rows) do
+    if i <= 6 then
+      local up = row[2] > 0
+      tt:AddDoubleLine("  " .. row[1], string.format("%+.1f%%", row[2]), 0.8, 0.8, 0.8, up and 0.25 or 1, up and 1 or 0.35, up and 0.4 or 0.35)
+    else other = other + row[2] end
+  end
+  if other ~= 0 then
+    tt:AddDoubleLine("  the rest", string.format("%+.1f%%", other), 0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
+  end
+  if resize then tt:Show() end
+end
+
 local function AddVerdict(tt, link, resize)
   if not link then RestoreHintFonts(); return end
   local r = evalItem(link)
@@ -2042,6 +2143,8 @@ local function AddVerdict(tt, link, resize)
   -- The prefix speaks in the Coach series' mint - the one colour no Blizzard
   -- tooltip line uses, and the same voice TrinketCoach already answers in.
   tt:AddLine("|cff33ff99StatCap:|r " .. label, cr, cg, cb)
+  tt.scR, tt.scWhy = r, nil
+  ns.AddWhy(tt, r, link)
   -- The post-hooks below run AFTER the tooltip has sized itself, so they must
   -- re-Show to fit the new line. The OnTooltipSetItem path must NOT (no flicker).
   if resize then tt:Show() end
@@ -3402,6 +3505,29 @@ do
     return m
   end
 
+  -- Below the level cap a tree is judged by its class's leveling list (D.era.leveling), where
+  -- the class has one for it: the tree's own data with the list, the note and the source
+  -- line swapped. AUTO only - MANUAL browses the level-60 lists as they are - and
+  -- /stc leveling turns it off for the player who gears for 60 on the way up.
+  ns.fvLevelCache = {}
+  ns.fvLevelingSd = function(class, spec, sd)
+    if not sd or (StatCapDB and (StatCapDB.manual or StatCapDB.leveling == false)) then return sd end
+    local lv = tonumber(desecret(safe(UnitLevel, "player"))) or 0
+    if lv <= 0 or lv >= (tonumber(safe(GetMaxPlayerLevel)) or 60) then return sd end
+    local l = D.era and D.era.leveling and D.era.leveling[class or ""]
+    if not l or (l.trees and not l.trees[spec or ""]) then return sd end
+    local key = class .. "/" .. tostring(spec)
+    local c = ns.fvLevelCache[key]
+    if not c or c.base ~= sd.stats then
+      local m = {}
+      for k, v in pairs(sd) do m[k] = v end
+      m.stats, m.notes, m.source, m.leveling = l.stats, l.notes, l.source, true
+      c = { base = sd.stats, sd = m }
+      ns.fvLevelCache[key] = c
+    end
+    return c.sd
+  end
+
   -- Class, spec name, spec data, detected spec. AUTO = the tree with the most points (a feral
   -- druid in Bear Form gets the bear list); MANUAL browses like on every other client.
   ns.ForeverPick = function()
@@ -3428,7 +3554,7 @@ do
       local pcd = E.classes[pc or ""]
       ps = (pcd and pcd.specs[db.manualSpec or ""] and db.manualSpec) or (pcd and pcd.specOrder[1])
     end
-    return pc, ps, ns.ForeverSpec(pc, ps), detected
+    return pc, ps, ns.fvLevelingSd(pc, ps, ns.ForeverSpec(pc, ps)), detected
   end
 
   -- What one point of a stat costs on a Vanilla-style item, against one point of a primary
@@ -3806,7 +3932,7 @@ do
       end
       local school = name:match("^(%a+) Damage$")
       if school and school ~= "Spell" then
-        if not (sd.school and sd.school[school]) then return nil end
+        if not (sd.fvSchool and sd.fvSchool[school]) then return nil end
         return price, w["Spell Damage"] or 0.1
       end
       if name == "Spell Penetration" then return price, w[name] or w["Spell Piercing"] or 0.1 end
@@ -3827,10 +3953,12 @@ do
     if not fights then return nil end
     return BUDGET["Weapon Skill"], w["Weapon Skill"] or 0.1
   end
-  -- the school a spec casts rides on its list (ns.ForeverSpec copies it onto Forever's own)
+  -- the school a spec casts rides on its list (ns.ForeverSpec copies it onto Forever's own).
+  -- Under a name of its own: the Era list's `school` is a number its panel reads the school's
+  -- talent hit, spell crit and spell damage with, and must stay what the data file says.
   for class, cd in pairs((D.era and D.era.classes) or {}) do
     for spec, sd in pairs(cd.specs or {}) do
-      sd.school = ns.fvSchools[class .. "/" .. spec]
+      sd.fvSchool = ns.fvSchools[class .. "/" .. spec]
       sd.strikes = ns.FV_STRIKES[class .. "/" .. spec]
     end
   end
@@ -3854,14 +3982,23 @@ do
   -- in full, a one-hander with +5.6 DPS over the off-hand read BIG (+8% overall) for a level-36
   -- dual-wielding warrior it makes about 2% stronger (dump, 9 Dec 2026). cap: the most 1% of a
   -- chance may cost (0 leaves the chances out; nil prices them in full, as the tests ask).
-  ns.ForeverItemScore = function(link, sd, equipLoc, s, offhand, cap)
+  -- parts, sign: a table that takes each stat's points (times sign), for the reckoning the
+  -- tooltip shows - the new item with +1, the one it replaces with -1.
+  ns.ForeverItemScore = function(link, sd, equipLoc, s, offhand, cap, parts, sign)
     local w = listWeights(sd)
     s = s or ns.ForeverItemStats(link)
     local score = 0
     for name, v in pairs(s) do
       local price, weight = ns.fvPrice(name, sd, w, link)
       if price and cap and ns.fvPct[name] then price = math.min(price, cap) end
-      if price then score = score + v * price * weight end
+      if price then
+        score = score + v * price * weight
+        if parts then
+          -- what a proc or a Use gives for a while ("Proc Strength") stands in the stat's own row
+          local row = name:match("^Proc (.+)$") or name
+          parts[row] = (parts[row] or 0) + sign * v * price * weight
+        end
+      end
     end
     -- weapon damage counts for the hands the spec fights with. A hybrid (Forever's Survival,
     -- played in melee with the bow beside it) counts both: the melee weapon in full, the bow
@@ -3885,7 +4022,12 @@ do
       -- what its "Chance on hit:" deals, as damage per second; it fires for its full damage in
       -- either hand
       local proc = (s.proc or 0) * ns.fvProcRate(offhand) / 60
-      score = score + (dps * (offhand and 0.5 or 1) + proc) * per * ((hybrid and ranged) and 0.5 or 1)
+      local half = (hybrid and ranged) and 0.5 or 1
+      score = score + (dps * (offhand and 0.5 or 1) + proc) * per * half
+      if parts then
+        parts["Weapon damage"] = (parts["Weapon damage"] or 0) + sign * dps * (offhand and 0.5 or 1) * per * half
+        if proc > 0 then parts["Chance on hit"] = (parts["Chance on hit"] or 0) + sign * proc * per * half end
+      end
     end
     return score
   end
@@ -3988,7 +4130,7 @@ do
     -- hand (its DPS in full) or the off hand (half). Of two equal gains an empty slot wins:
     -- the new ring goes there and nothing is given up. "Empty" means no item at all - a staff
     -- that scores nothing for a caster is still worn.
-    local delta, empty
+    local delta, empty, best
     if combined then
       local eqScore = 0
       empty = true
@@ -4004,9 +4146,32 @@ do
         local eqLink = GetInventoryItemLink("player", slot)
         local sc = eqLink and ns.ForeverItemScore(eqLink, sd, nil, nil, slot == 17, cap) or 0   -- an empty slot scores 0
         local d = ns.ForeverItemScore(link, sd, equipLoc, st, slot == 17, cap) - sc
-        if not delta or d > delta or (d == delta and not eqLink) then delta, empty = d, not eqLink end
+        if not delta or d > delta or (d == delta and not eqLink) then delta, empty, best = d, not eqLink, slot end
       end
     end
+    -- The reckoning: what the gain is made of, stat by stat, and what it was measured against.
+    -- The same scoring once more, the new item added and the worn one taken away.
+    local parts, against = {}, {}
+    ns.ForeverItemScore(link, sd, equipLoc, st, (not combined) and best == 17, cap, parts, 1)
+    for _, slot in ipairs(combined and list or { best }) do
+      local eqLink = GetInventoryItemLink("player", slot)
+      if eqLink then
+        ns.ForeverItemScore(eqLink, sd, nil, nil, slot == 17, cap, parts, -1)
+        against[#against + 1] = GetItemInfo(eqLink) or (eqLink:match("%[(.-)%]")) or "item"
+      end
+    end
+    local why = { vs = #against > 0 and table.concat(against, " + ") or nil, rows = {} }
+    for stat, pts in pairs(parts) do
+      -- to the nearest tenth, a loss as a gain: floor(x - 0.5) took every loss a tenth too far
+      -- (-0.23% read -0.3%, and -0.01% got a row saying -0.1%)
+      local pct = pts / total * 1000
+      pct = (pct >= 0 and math.floor(pct + 0.5) or math.ceil(pct - 0.5)) / 10
+      if pct ~= 0 then why.rows[#why.rows + 1] = { stat, pct } end
+    end
+    table.sort(why.rows, function(a, b)
+      if math.abs(a[2]) ~= math.abs(b[2]) then return math.abs(a[2]) > math.abs(b[2]) end
+      return a[1] < b[1]
+    end)
     -- How much stronger the item makes the character: the gain as a share of everything the
     -- character has (ns.ForeverCharTotal), not of the item it replaces. Measured against the
     -- old item, a weak slot inflated everything: six armor over a pair of five-armor shoes
@@ -4014,7 +4179,7 @@ do
     -- Rounded to a tenth here, once: the tooltip line, the badge and their steps all read
     -- this one number, so a printed 5.0 can never land in a different step than another 5.0.
     local share = math.floor(delta / total * 1000 + 0.5) / 10
-    return { name = name, delta = delta, share = share, pct = (not empty) and share or nil }
+    return { name = name, delta = delta, share = share, pct = (not empty) and share or nil, why = why }
   end
 end
 
@@ -4367,12 +4532,12 @@ local function RefreshForever()
     -- note stays out, because its numbers and talents are Classic's, not Forever's.
     -- The weapon-damage clause is for the trees that swing or shoot; the last sentence names
     -- the rows no item is counted for, so the line above it promises nothing it does not do.
-    (#list > 0) and ("STAT LIST. " .. (ownList and ((sd.notes or "") .. " " .. sd.source)
+    (#list > 0) and ("STAT LIST. " .. ((ownList or sd.leveling) and ((sd.notes or "") .. " " .. sd.source)
         or ((sd.source and (sd.source .. " ") or "") .. "Forever's launch guides have no settled order " ..
           "for this tree yet, so the Classic order stands in for now.")) ..
       " The list above and the upgrade line on item tooltips follow that order" ..
       ((sd.attack == "melee" or sd.attack == "ranged" or sd.attack == "hybrid") and " - with weapon damage first for melee and " ..
-        "hunters, as Forever's guides put it" or "") .. "." .. uncounted)
+        "hunters, as " .. (sd.leveling and "the leveling" or "Forever's") .. " guides put it" or "") .. "." .. uncounted)
       or "STAT LIST. Spend a talent point and StatCap reads your tree from it - or pick one with the " ..
       "buttons above. Upgrade lines on item tooltips follow the list of your tree.",
   }
@@ -5171,6 +5336,11 @@ UI.RefreshEra = function()
   local rBase, rMod = safe(UnitRangedAttack, "player")
   local mhSkill = num(mhBase) + num(mhMod)
   local rSkill = num(rBase) + num(rMod)
+  -- Against a raid boss before the level cap, the cap is worked out with the skill the weapon
+  -- has at the cap: five a level, plus what racials and items add. Today's skill would put a
+  -- level-55 character at 19%, and no gear is chosen by that number.
+  local early = vsBoss and level < maxLevel
+  local function capSkill(skill, mod) return early and (maxLevel * 5 + num(mod)) or skill end
 
   local hitRows = {}
   local talentHit = 0
@@ -5199,10 +5369,12 @@ UI.RefreshEra = function()
     -- (enchant 2523; CharacterStatsClassic adds it the same way)
     local link = GetInventoryItemLink("player", 18)
     if h and link and tonumber(link:match("item:%d+:(%d*)") or "") == 2523 then h = h + 3 end
-    if h then hitRows[1] = { label = "Ranged hit", cur = h, cap = hitCap(rSkill), skill = rSkill } end
+    local sk = capSkill(rSkill, rMod)
+    if h then hitRows[1] = { label = "Ranged hit", cur = h, cap = hitCap(sk), skill = sk } end
   elseif attack == "melee" then
     local h = desecret(safe(GetHitModifier))
-    if h then hitRows[1] = { label = "Hit", cur = h, cap = hitCap(mhSkill), skill = mhSkill } end
+    local sk = capSkill(mhSkill, mhMod)
+    if h then hitRows[1] = { label = "Hit", cur = h, cap = hitCap(sk), skill = sk } end
   end
   local versus = vsBoss and "raid bosses" or ("level " .. level)
   for _, r in ipairs(hitRows) do r.label = r.label .. " vs " .. versus end
@@ -5406,9 +5578,9 @@ UI.RefreshEra = function()
     local skill = mainHit and mainHit.skill or 300
     UI.infoParts[#UI.infoParts + 1] = string.format("HIT. A raid boss has 315 defense. At 300 weapon skill " ..
       "you miss it 8%% of the time, and because the gap is over 10 points the game also ignores your first " ..
-      "1%% of hit - so you need 9%%. At 305 the gap is 10, and 6%% does it. Against raid bosses your skill " ..
+      "1%% of hit - so you need 9%%. At 305 the gap is 10, and 6%% does it. %s your skill " ..
       "of %d puts the cap at %.1f%%.%s",
-      skill, hitCap(skill, maxLevel + 3),
+      early and ("At level " .. maxLevel) or "Against raid bosses", skill, hitCap(skill, maxLevel + 3),
       sd and sd.dw and " Dual wielding adds 19% to white swings only; specials use the cap above." or "")
     if not druid then
       UI.infoParts[#UI.infoParts + 1] = "WEAPON SKILL. The maximum is five per level. Every point below it " ..
@@ -5840,7 +6012,7 @@ local function ShowSettingsMenu(anchor)
       root:CreateCheckbox("Tooltip verdict line", function() return db.tooltip end,
         function() db.tooltip = not db.tooltip end)
       root:CreateCheckbox("Gem hint on empty sockets", function() return db.gemHints ~= false end,
-        function() db.gemHints = (db.gemHints == false) or nil end)
+        function() if db.gemHints == false then db.gemHints = nil else db.gemHints = false end end)
       root:CreateCheckbox("Upgrade badges", function() return db.bagBadge end,
         function() db.bagBadge = not db.bagBadge; RefreshBadges(); wipe(bagCache) end)
       local where = root:CreateButton("Show badges in")
@@ -5887,7 +6059,7 @@ local function ShowSettingsMenu(anchor)
         func = function() db.tooltip = not db.tooltip end },
       { text = "Gem hint on empty sockets", keepShownOnClick = true,
         checked = function() return db.gemHints ~= false end,
-        func = function() db.gemHints = (db.gemHints == false) or nil end },
+        func = function() if db.gemHints == false then db.gemHints = nil else db.gemHints = false end end },
       { text = "Upgrade badges", keepShownOnClick = true, checked = function() return db.bagBadge end,
         func = function() db.bagBadge = not db.bagBadge; RefreshBadges(); wipe(bagCache) end },
       { text = "Show badges in", notCheckable = true, hasArrow = true, menuList = (function()
@@ -7124,7 +7296,18 @@ if ns.ERA then
   pcall(ev.RegisterEvent, ev, "SKILL_LINES_CHANGED")
   pcall(ev.RegisterEvent, ev, "UPDATE_SHAPESHIFT_FORM")   -- a feral druid's list follows bear form
 end
+-- Shift pressed over an item already on screen: the reckoning joins the tooltip that is up.
+if pcall(ev.RegisterEvent, ev, "MODIFIER_STATE_CHANGED") then
+  ns.OnModifier = function()
+    local tt = GameTooltip
+    if tt and tt:IsShown() and tt.scLink and tt.scR then ns.AddWhy(tt, tt.scR, tt.scLink, true) end
+  end
+end
 ev:SetScript("OnEvent", function(_, event, arg1)
+  if event == "MODIFIER_STATE_CHANGED" then
+    if ns.OnModifier then ns.OnModifier() end
+    return
+  end
   if FOREVER and event ~= "ADDON_LOADED" and event ~= "COMBAT_RATING_UPDATE" then ns.foreverTalents = nil end
   if event == "ADDON_LOADED" and arg1 == ADDON then
     ns.TakeOverOldName()
@@ -7462,6 +7645,17 @@ SlashCmdList["STATCAP"] = function(msg)
     StatCapDB.point, StatCapDB.x, StatCapDB.y = "CENTER", 0, 0
     if UI.frame then UI.frame:ClearAllPoints(); UI.frame:SetPoint("CENTER") end
     print("|cffffd100StatCap|r: position reset.")
+  elseif msg == "leveling" then
+    StatCapDB.leveling = (StatCapDB.leveling == false) and nil or false
+    print("|cffffd100StatCap|r: below the level cap your class's leveling list "
+      .. (StatCapDB.leveling == false and "is off - the level-60 list judges." or "judges (AUTO only)."))
+    if Refresh then Refresh() end
+  elseif msg == "why" then
+    local nxt = { shift = "always", always = "off", off = "shift" }
+    StatCapDB.why = nxt[StatCapDB.why or "shift"]
+    if StatCapDB.why == "shift" then StatCapDB.why = nil end
+    print("|cffffd100StatCap|r: what an upgrade is made of shows "
+      .. (({ always = "on every upgrade", off = "never" })[StatCapDB.why or ""] or "while you hold Shift") .. ".")
   elseif msg == "tooltip" then
     StatCapDB.tooltip = not StatCapDB.tooltip
     print("|cffffd100StatCap|r: tooltip verdict " .. (StatCapDB.tooltip and "ON" or "OFF") .. ".")
