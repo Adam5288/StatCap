@@ -1291,6 +1291,27 @@ do
 end
 
 Whole.RETAIL_PRIMARY = { Strength = 1, Agility = 2, Intellect = 4 }   -- UnitStat's order
+
+-- Retail weapon damage. A Strength or Agility spec's strikes scale with attack power, and the
+-- game adds the weapon to it: six attack power per point of weapon DPS, which is six points of
+-- the main stat. With a weapon in each hand it is (main hand + half the off hand) x 2/3 x 6.
+-- So the hands are valued together, as the pair they are: a new off-hand also changes what the
+-- main hand gives. Until 24 Dec 2026 none of it was counted, and a weapon read at about a
+-- quarter of what it is worth. An Intellect spec casts: its weapon is its stats.
+Whole.RETAIL_WEAPON_AP = 6
+function Whole.retailDps(link, sd)
+  if not link or (sd.primary ~= "Strength" and sd.primary ~= "Agility") then return nil end
+  local loc = select(4, GetItemInfoInstant(link))
+  if not (MELEE_WEAPONS[loc] or RANGED_WEAPONS[loc]) then return nil end
+  local stats = safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
+  local dps = type(stats) == "table" and stats.ITEM_MOD_DAMAGE_PER_SECOND_SHORT
+  if issecretvalue and issecretvalue(dps) then dps = nil end
+  return tonumber(dps) or getWeaponDPS(link)
+end
+function Whole.retailWeapon(mh, oh)
+  if oh then return ((mh or 0) + oh / 2) * (2 / 3) * Whole.RETAIL_WEAPON_AP end
+  return (mh or 0) * Whole.RETAIL_WEAPON_AP
+end
 -- Retail: the worn gear scored as above, plus the primary stat the character has
 -- without it. Counted again only when a worn item, the sheet or the spec changes.
 function Whole.retail(sd)
@@ -1311,6 +1332,8 @@ function Whole.retail(sd)
     end
   end
   local total = gear + math.max(0, eff[idx] - wornPrim)
+    + Whole.retailWeapon(Whole.retailDps(GetInventoryItemLink("player", 16), sd),
+                         Whole.retailDps(GetInventoryItemLink("player", 17), sd))
   curCtx.wholeRetail = { key = key, total = total }
   return total
 end
@@ -1368,17 +1391,31 @@ local function retailEvalItem(link)
   -- What it competes with: both hands together, or the weaker of two slots. Of two that
   -- score the same, an empty one wins. "Empty" means no item at all: a worn item that
   -- scores nothing for this spec is still worn, and replacing it is no empty slot.
-  local eqScore, empty
-  for _, slot in ipairs(slots) do
-    local eqLink = GetInventoryItemLink("player", slot)
-    local sc = eqLink and retailItemScore(eqLink, sd) or 0   -- empty slot scores 0
-    if combined then
-      eqScore, empty = (eqScore or 0) + sc, empty ~= false and not eqLink
-    elseif not eqScore or sc < eqScore or (sc == eqScore and not eqLink) then
-      eqScore, empty = sc, not eqLink
+  -- Weapon damage is the hands together, before and after (Whole.retailWeapon).
+  local newDps = Whole.retailDps(link, sd)
+  local mhDps = Whole.retailDps(GetInventoryItemLink("player", 16), sd)
+  local ohDps = Whole.retailDps(GetInventoryItemLink("player", 17), sd)
+  local before = Whole.retailWeapon(mhDps, ohDps)
+  local delta, empty
+  if combined then
+    local eqScore = 0
+    empty = true
+    for _, slot in ipairs(slots) do
+      local eqLink = GetInventoryItemLink("player", slot)
+      if eqLink then eqScore, empty = eqScore + retailItemScore(eqLink, sd), false end
+    end
+    delta = itemScore - eqScore + (newDps and Whole.retailWeapon(newDps) - before or 0)
+  else
+    for _, slot in ipairs(slots) do
+      local eqLink = GetInventoryItemLink("player", slot)
+      local sc = eqLink and retailItemScore(eqLink, sd) or 0   -- empty slot scores 0
+      local after = before
+      if slot == 16 and newDps then after = Whole.retailWeapon(newDps, ohDps)
+      elseif slot == 17 then after = Whole.retailWeapon(mhDps, newDps) end
+      local d = itemScore - sc + (after - before)
+      if not delta or d > delta or (d == delta and not eqLink) then delta, empty = d, not eqLink end
     end
   end
-  local delta = itemScore - (eqScore or 0)
   local share = Whole.share(delta, Whole.retail(sd))
   if not share then return nil end
   return { name = name, delta = delta, share = share, pct = (not empty) and share or nil }
