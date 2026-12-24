@@ -77,16 +77,52 @@ end
 -- game, 24 Dec 2026). Only a reading that found something is kept - an item the client has not
 -- loaded yet reads empty and is asked again. ns.Forget empties the store when what a tooltip
 -- says can change with the reader (a new level, a talent, a new world) and when it grows large.
+--
+-- A reading can be whole and still not final: a link from chat right after login has its gem
+-- lines a moment later than the item. So a reading is kept for good only once two readings a
+-- moment apart (ns.SEEN_SOON) agree, by their print (how many things were read and what they
+-- add up to); until then it is used for that moment only and read again. A tooltip that still
+-- says the game is fetching the item is not a reading (ns.scanBusy).
 ns.seen = { stats = {}, dps = {}, mists = {}, item = {}, fx = {} }
+ns.seenWait = {}     -- [store] = { [link] = { v = reading, print = n, at = time } }
 ns.seenN = 0
+ns.SEEN_SOON = 1.5
 ns.Forget = function()
   for _, t in pairs(ns.seen) do wipe(t) end
+  ns.seenWait = {}
   ns.seenN = 0
+  if ns.bagR then wipe(ns.bagR) end
 end
-ns.Remember = function(t, link, v)
-  if ns.seenN >= 3000 then ns.Forget() end
-  ns.seenN = ns.seenN + 1
-  t[link] = v
+ns.printOf = function(t)
+  local n = 0
+  for _, v in pairs(t) do
+    n = n + 1
+    if type(v) == "number" and not (issecretvalue and issecretvalue(v)) then n = n + v end
+  end
+  return n
+end
+-- the remembered reading, or nil when the item is to be read (again)
+ns.Recall = function(t, link)
+  local v = t[link]
+  if v ~= nil then return v end
+  local w = ns.seenWait[t] and ns.seenWait[t][link]
+  if w and ((type(GetTime) == "function" and GetTime() or 0) - w.at) < ns.SEEN_SOON then return w.v end
+  return nil
+end
+ns.Remember = function(t, link, v, print)
+  local wait = ns.seenWait[t]
+  if not wait then wait = {}; ns.seenWait[t] = wait end
+  local w, now = wait[link], type(GetTime) == "function" and GetTime() or 0
+  if w and w.print == print then
+    if now - w.at >= ns.SEEN_SOON then         -- the same twice, a moment apart: what the item says
+      wait[link] = nil
+      if ns.seenN >= 3000 then ns.Forget() end
+      ns.seenN = ns.seenN + 1
+      t[link] = v
+    end
+  else
+    wait[link] = { v = v, print = print, at = now }
+  end
   return v
 end
 -- A fault in our own code must not flood the player's error window: the hook under the tooltip
@@ -148,10 +184,10 @@ ns.fxProcRead = function(low)
 end
 -- The game's own stat table for an item (GetItemStats), read once per link.
 ns.itemStats = function(link)
-  local t = ns.seen.item[link]
+  local t = ns.Recall(ns.seen.item, link)
   if t then return t end
   t = safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
-  if type(t) == "table" and next(t) ~= nil then ns.Remember(ns.seen.item, link, t) end
+  if type(t) == "table" and next(t) ~= nil then ns.Remember(ns.seen.item, link, t, ns.printOf(t)) end
   return t
 end
 
@@ -802,12 +838,23 @@ do
   DPS_PATTERNS[#DPS_PATTERNS + 1] = "([%d%.]+) damage per second"
 end
 
+-- Does the scan tooltip still say that the game is fetching the item?
+ns.scanBusy = function()
+  local busy = rawget(_G, "RETRIEVING_ITEM_INFO")
+  if type(busy) ~= "string" then return false end
+  for i = 1, scanTip:NumLines() do
+    local fs = _G["StatCapScanTipTextLeft" .. i]
+    local text = fs and fs:GetText()
+    if type(text) == "string" and not (issecretvalue and issecretvalue(text)) and text == busy then return true end
+  end
+  return false
+end
 local function getWeaponDPS(link, again)
   if not again and ns.seen and link then
-    local v = ns.seen.dps[link]
+    local v = ns.Recall(ns.seen.dps, link)
     if v == nil then
       v = getWeaponDPS(link, true)
-      if v ~= nil then ns.Remember(ns.seen.dps, link, v) end
+      if v ~= nil and not ns.scanBusy() then ns.Remember(ns.seen.dps, link, v, v) end
     end
     return v
   end
@@ -1334,11 +1381,13 @@ end
 -- have quietly under-scored most raid gear on every client, English included.
 local function statTable(link)
   local seen = ns.seen and ns.seen.stats
-  local t = seen and link and seen[link]
+  local t = seen and link and ns.Recall(seen, link)
   if t then return t end
   t = statTableFromTooltip(link)
   if next(t) ~= nil then
-    if seen and link then ns.Remember(seen, link, t) end
+    if seen and link and not (ns.scanBusy and ns.scanBusy()) then
+      ns.Remember(seen, link, t, ns.printOf(t) + 1000 * scanTip:NumLines())
+    end
     return t
   end
   return (statTableFromStats(link))
@@ -2292,7 +2341,8 @@ end
 -- Does the item have an effect line at all? (Mists and retail: see ns.fxUnread.)
 ns.fxAny = function(link)
   local seen = ns.seen.fx
-  if seen[link] ~= nil then return seen[link] end
+  local kept = ns.Recall(seen, link)
+  if kept ~= nil then return kept end
   scanTip:SetOwner(UIParent, "ANCHOR_NONE")
   scanTip:ClearLines()
   if not pcall(scanTip.SetHyperlink, scanTip, link) then return false end
@@ -2305,7 +2355,8 @@ ns.fxAny = function(link)
       break
     end
   end
-  if n > 1 then ns.Remember(seen, link, any) end   -- an item the client has not loaded yet is asked again
+  -- an item the client has not loaded yet is asked again
+  if n > 1 and not ns.scanBusy() then ns.Remember(seen, link, any, (any and 1 or 0) + 10 * n) end
   return any
 end
 ns.DownSilent = function(link)
@@ -5291,7 +5342,8 @@ Whole.MISTS_PRIMARY = { "Strength", "Agility", "Stamina", "Intellect", "Spirit" 
 -- Everything one item gives: { [stat name] = amount, dps = n }
 function Whole.mistsStats(link)
   local seen = ns.seen and ns.seen.mists
-  if seen and link and seen[link] then return seen[link] end
+  local kept = seen and link and ns.Recall(seen, link)
+  if kept then return kept end
   local out = {}
   local stats = ns.itemStats and ns.itemStats(link) or safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
   if type(stats) == "table" then
@@ -5306,7 +5358,9 @@ function Whole.mistsStats(link)
   -- what its lines give for a while (a "Use:", a proc with its chance and cooldown on the line):
   -- kept apart from the item's own stats, which the character's base stats are worked out from
   out.awhile = ns.whileOf and ns.whileOf(link) or nil
-  if seen and link and type(stats) == "table" and next(stats) ~= nil then ns.Remember(seen, link, out) end
+  if seen and link and type(stats) == "table" and next(stats) ~= nil then
+    ns.Remember(seen, link, out, ns.printOf(out) + (type(out.awhile) == "table" and ns.printOf(out.awhile) or 0))
+  end
   return out
 end
 
