@@ -313,7 +313,7 @@ local function DetectSpec(class)
   for i = 1, tabs do
     local pts = 0
     if GetTalentTabInfo then
-      local a, b, c, d2, e = GetTalentTabInfo(i)
+      local _, _, c, d2, e = GetTalentTabInfo(i)
       if type(c) == "number" then pts = c
       elseif type(e) == "number" then pts = e
       elseif type(d2) == "number" then pts = d2 end
@@ -586,10 +586,6 @@ local SLOTMAP = {
   INVTYPE_WEAPONMAINHAND = {16}, INVTYPE_WEAPONOFFHAND = {17}, INVTYPE_HOLDABLE = {17},
   INVTYPE_SHIELD = {17}, INVTYPE_RANGED = {18}, INVTYPE_RANGEDRIGHT = {18}, INVTYPE_THROWN = {18},
 }
-local WEAPON_TYPES = {
-  INVTYPE_WEAPON = true, INVTYPE_2HWEAPON = true, INVTYPE_WEAPONMAINHAND = true,
-  INVTYPE_WEAPONOFFHAND = true, INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true, INVTYPE_THROWN = true,
-}
 -- Weapon DPS only counts for the slot the class actually ATTACKS with:
 -- melee weapon for melee roles, ranged weapon for hunters. A warrior's bow/thrown
 -- (or a hunter's melee weapon) is a stat-stick -> its DPS must NOT be weighted.
@@ -631,8 +627,7 @@ local NO_SHIELD = {
 }
 
 -- Weapons, same idea, one level more detailed. Subclass ids again - stable in every
--- flavor, and the only thing here that is not translated.
-local WSC = Enum and Enum.ItemWeaponSubclass
+-- flavor, and the only thing here that is not translated. (WSC: the table from further up.)
 local WEAPON_CLASS_ID = (Enum and Enum.ItemClass and Enum.ItemClass.Weapon) or 2
 local W = {
   AXE1  = (WSC and WSC.Axe1H)   or 0,  AXE2   = (WSC and WSC.Axe2H)    or 1,
@@ -2934,17 +2929,17 @@ local function BuildUI()
   AddCloseGlow(close)
 
   -- Info button: all the notes live here so the panel stays clean
-  local info = CreateFrame("Button", nil, f)
-  info:SetSize(18, 18)
-  info:SetPoint("RIGHT", close, "LEFT", 0, 0)
-  local itx = info:CreateTexture(nil, "ARTWORK")
+  local infoBtn = CreateFrame("Button", nil, f)
+  infoBtn:SetSize(18, 18)
+  infoBtn:SetPoint("RIGHT", close, "LEFT", 0, 0)
+  local itx = infoBtn:CreateTexture(nil, "ARTWORK")
   itx:SetAllPoints(); itx:SetTexture("Interface\\FriendsFrame\\InformationIcon")
-  info:RegisterForClicks("LeftButtonUp")
-  info:SetScript("OnClick", function()
+  infoBtn:RegisterForClicks("LeftButtonUp")
+  infoBtn:SetScript("OnClick", function()
     if UI.notesPopup and UI.notesPopup:IsShown() then UI.notesPopup:Hide()
     elseif UI.notesPopup then RefreshNotes(); UI.notesPopup:Show() end
   end)
-  UI.infoBtn = info
+  UI.infoBtn = infoBtn
 
   local info = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   info:SetJustifyH("LEFT")
@@ -3421,7 +3416,7 @@ local function RefreshRetail()
     local b, name = UI.bars[i], show[i]
     if name then
       local pct, r = sec[name], rat[name]
-      local bracket, over, width, dr = DRState(name, r)
+      local bracket, over, _, dr = DRState(name, r)
       local tgt = sd and sd.targets and sd.targets[name] and sd.targets[name][1]
       -- Label: stat name plus the guide target's NUMBER only. Spelling out every
       -- context ("~1100 raid / ~700 M+") ran into the value text and got clipped
@@ -4049,8 +4044,7 @@ do
       end
       local ticks = 1
       if every and every > 0 and #amounts == 1 then
-        local others, seenA, seenE = {}, false, false
-        seenA = true                                  -- the amount is already taken out of the text
+        local others, seenE = {}, false               -- (the amount is already taken out of the text)
         for n in t:gmatch("%d+") do
           n = tonumber(n)
           if n == every and not seenE then seenE = true
@@ -7532,7 +7526,7 @@ if RETAIL and not FOREVER then   -- the DR ladder is a level-90 retail rule
   local function AddDRLines(tt, name)
     HideTipBars()
     local r = ReadRatings()[name]
-    local bracket, over, width, dr = DRState(name, r)
+    local bracket, over, _, dr = DRState(name, r)
     if not dr then return false end
     tt:AddLine(" ")
     tt:AddLine("StatCap - diminishing returns", 1, 0.82, 0)
