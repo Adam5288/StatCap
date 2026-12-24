@@ -6728,7 +6728,7 @@ local function UpdateQuestBadges()
   if not rf or not rf.RewardButtons then return end
   for _, btn in pairs(rf.RewardButtons) do
     local holder = btn.scBadge
-    local pct
+    local pct, link
     -- A currency reward keeps its own index in GetID, and asking for the ITEM at
     -- that index names a different reward - so a currency button could wear the
     -- badge of the piece beside it. Only buttons that hold an item are asked.
@@ -6736,7 +6736,6 @@ local function UpdateQuestBadges()
        and (btn.objectType == nil or btn.objectType == "item") then
       -- questLog set = viewing from the quest log; nil = talking to the NPC.
       -- Spells yield no equip location in evalItem and fall through to "no badge".
-      local link
       if QuestInfoFrame.questLog then
         link = GetQuestLogItemLink(btn.type, btn:GetID())
       else
