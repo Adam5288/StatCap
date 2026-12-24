@@ -7317,17 +7317,98 @@ if type(OpenMail_Update) == "function" then
   end)
 end
 
--- AUCTION HOUSE, browse results. The list is paged and scrolled, so the row
--- index is the scroll offset plus the row - not the row on its own.
-if type(AuctionFrameBrowse_Update) == "function" then
-  hooksecurefunc("AuctionFrameBrowse_Update", function()
-    local offset = (FauxScrollFrame_GetOffset and BrowseScrollFrame)
-      and FauxScrollFrame_GetOffset(BrowseScrollFrame) or 0
-    for i = 1, (NUM_BROWSE_TO_DISPLAY or 8) do
-      local btn = _G["BrowseButton" .. i]
-      local link = (btn and btn:IsShown()) and GetAuctionItemLink("list", offset + i) or nil
-      BadgeButton(btn, link, nil, nil, "auction")
+-- AUCTION HOUSE. The game loads either auction window only when it is first opened, long after
+-- this file has run, so each is hooked when its own addon arrives (ns.ahHooks: the addon's
+-- name -> the hook, which says true once it is in place). Until 25 Dec 2026 the hook was tried
+-- once, as this file loaded, and so never took unless another addon had opened the window first.
+ns.ahHooks = {
+  -- The old window (Classic Era, TBC, and Mists where the realm still uses it), browse results.
+  -- The list is paged and scrolled, so the row index is the scroll offset plus the row - not
+  -- the row on its own.
+  Blizzard_AuctionUI = function()
+    if type(AuctionFrameBrowse_Update) ~= "function" then return false end
+    hooksecurefunc("AuctionFrameBrowse_Update", function()
+      local offset = (FauxScrollFrame_GetOffset and BrowseScrollFrame)
+        and FauxScrollFrame_GetOffset(BrowseScrollFrame) or 0
+      for i = 1, (NUM_BROWSE_TO_DISPLAY or 8) do
+        local btn = _G["BrowseButton" .. i]
+        local link = (btn and btn:IsShown()) and GetAuctionItemLink("list", offset + i) or nil
+        BadgeButton(btn, link, nil, nil, "auction")
+      end
+    end)
+    return true
+  end,
+  -- The new window (retail, Forever, and Mists where the realm uses it): AuctionHouseFrame, as
+  -- Blizzard's own interface source has it (Blizzard_AuctionHouseUI, read 25 Dec 2026 for all
+  -- three clients; not seen in a game). Only the buy view of one item is marked: its rows carry
+  -- the auction's own item link (rowData.itemLink). The browse list is NOT marked: a row there
+  -- is an item key (item, level, suffix) and Blizzard's own code can only turn it into the plain
+  -- item of that number, which is another item wherever a level, a suffix or a crafter's stats
+  -- differ - a badge would be a guess.
+  Blizzard_AuctionHouseUI = function()
+    local buy = type(AuctionHouseFrame) == "table" and AuctionHouseFrame.ItemBuyFrame
+    local list = type(buy) == "table" and buy.ItemList
+    local box = type(list) == "table" and list.ScrollBox
+    if not (type(box) == "table" and type(box.Update) == "function" and type(box.ForEachFrame) == "function") then
+      return false
     end
+    hooksecurefunc(box, "Update", ns.AhSoon)
+    if type(list.SetSelectedEntry) == "function" then hooksecurefunc(list, "SetSelectedEntry", ns.AhSoon) end
+    return true
+  end,
+}
+-- The one badge of the buy view sits on its big item button. It speaks for the row that is
+-- picked; with none picked, for the rows on screen when they all are the same item - never for
+-- a row of another item than the one the view is showing (old rows stay until new ones arrive).
+ns.AhBadge = function()
+  local buy = type(AuctionHouseFrame) == "table" and AuctionHouseFrame.ItemBuyFrame
+  local list, display = type(buy) == "table" and buy.ItemList, type(buy) == "table" and buy.ItemDisplay
+  local btn = type(display) == "table" and display.ItemButton
+  local box = type(list) == "table" and list.ScrollBox
+  if not (type(btn) == "table" and type(box) == "table" and type(box.ForEachFrame) == "function") then return end
+  local want = type(buy.itemKey) == "table" and buy.itemKey.itemID
+  local function linkOf(row)
+    if type(row) ~= "table" or type(row.itemKey) ~= "table" or row.itemKey.itemID ~= want then return nil end
+    local l = row.itemLink
+    if type(l) ~= "string" or (issecretvalue and issecretvalue(l)) or not l:find("|Hitem:", 1, true) then return nil end
+    return l
+  end
+  local link, mixed
+  if want and (not buy.IsShown or buy:IsShown()) then
+    link = type(list.GetSelectedEntry) == "function" and linkOf(list:GetSelectedEntry()) or nil
+    if not link then
+      box:ForEachFrame(function(frame)
+        local l = type(frame) == "table" and linkOf(frame.rowData)
+        if l then
+          if not link then link = l elseif link ~= l then mixed = true end
+        end
+      end)
+      if mixed then link = nil end
+    end
+  end
+  BadgeButton(btn, link, nil, nil, "auction")
+end
+-- the list redraws many times while it fills and scrolls: one look, a moment later
+ns.AhSoon = function()
+  if ns.ahWait or not (C_Timer and C_Timer.After) then return end
+  ns.ahWait = true
+  C_Timer.After(0, function()
+    ns.ahWait = nil
+    ns.Guard("auction", ns.AhBadge)
+  end)
+end
+ns.AhHook = function(name)
+  local hook = ns.ahHooks[name]
+  if hook and hook() then ns.ahHooks[name] = nil end
+end
+ns.AhHook("Blizzard_AuctionUI")          -- already there: another addon opened it, or a test did
+ns.AhHook("Blizzard_AuctionHouseUI")
+if next(ns.ahHooks) and type(CreateFrame) == "function" then
+  ns.ahFrame = CreateFrame("Frame")
+  ns.ahFrame:RegisterEvent("ADDON_LOADED")
+  ns.ahFrame:SetScript("OnEvent", function(self, _, name)
+    if ns.ahHooks[name] then ns.Guard("auction", ns.AhHook, name) end
+    if not next(ns.ahHooks) then self:UnregisterEvent("ADDON_LOADED") end
   end)
 end
 
