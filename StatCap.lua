@@ -1946,7 +1946,7 @@ local function bagUpgradePct(link)
 end
 
 -- Verdict label + colours (hex for panel, r,g,b for tooltip)
--- Only surface UPGRADES; downgrades / sidegrades / non-comparable show nothing (nil)
+-- Upgrades by their step; an item that is no upgrade a quiet grey line; non-comparable nothing (nil)
 -- Colour scale: green arrow = solid upgrade, gold arrow = strong (2%+ overall),
 -- PURPLE SKULL = BIG upgrade (5%+ overall, or an empty slot) - it kills your old
 -- item. The steps live in ns.UpgradeSteps, shared with the badge.
@@ -1994,6 +1994,16 @@ local function verdictOf(r)
       return order(UP_SKULL, "BIG UPGRADE  (empty slot)"), "bf5aff", 0.75, 0.35, 1
     end
     return nil
+  end
+  -- Not an upgrade: an item the engine has judged and found no better than what you wear says
+  -- so, quietly and in grey (Adam's pick, 24 Dec 2026: sheet N4, option 1), so "worse" can be
+  -- told from "not judged". With the loss as a number, unless it rounds to nothing. Never for
+  -- another spec's weapon, and never for what you wear (evalItem names no verdict there).
+  -- /stc down turns the line off. The fourth return tells the callers it is no upgrade.
+  if p <= 0 then
+    if r.offspec or (StatCapDB and StatCapDB.down == false) then return nil end
+    if not r.share or math.abs(p) < 0.05 then return "Not an upgrade", "9d9d9d", 0.62, 0.62, 0.62, "down" end
+    return string.format("Not an upgrade  (%.1f%% overall)", math.max(p, -999)), "9d9d9d", 0.62, 0.62, 0.62, "down"
   end
   -- The floor comes BEFORE the tiers, not after: a 15% item reaches the gold
   -- branch and returns from there, so a floor checked further down would never
@@ -2172,8 +2182,8 @@ local function AddVerdict(tt, link, resize)
   -- The socket hint answers a different question than the verdict does, so it
   -- keeps its own switch and still appears with the verdict line turned off -
   -- but only on items the verdict would call an upgrade.
-  local label, _, cr, cg, cb = verdictOf(r)
-  ApplyGemHints(tt, link, label ~= nil)
+  local label, _, cr, cg, cb, kind = verdictOf(r)
+  ApplyGemHints(tt, link, label ~= nil and kind ~= "down")
   if not (StatCapDB and StatCapDB.tooltip) then return end
   if not label then return end
   tt:AddLine(" ")   -- spacer: our block stands on its own at the bottom, Pawn-style
@@ -7712,6 +7722,10 @@ SlashCmdList["STATCAP"] = function(msg)
     if StatCapDB.why == "shift" then StatCapDB.why = nil end
     print("|cffffd100StatCap|r: what an upgrade is made of shows "
       .. (({ always = "on every upgrade", off = "never" })[StatCapDB.why or ""] or "while you hold Shift") .. ".")
+  elseif msg == "down" then
+    if StatCapDB.down == false then StatCapDB.down = nil else StatCapDB.down = false end
+    print("|cffffd100StatCap|r: an item that is no upgrade "
+      .. (StatCapDB.down == false and "gets no line." or "says so in grey (\"Not an upgrade\")."))
   elseif msg == "tooltip" then
     StatCapDB.tooltip = not StatCapDB.tooltip
     print("|cffffd100StatCap|r: tooltip verdict " .. (StatCapDB.tooltip and "ON" or "OFF") .. ".")
