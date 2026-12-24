@@ -738,6 +738,73 @@ local function getWeaponDPS(link)
   return nil
 end
 
+-- A weapon's speed and its "Chance on hit:" line, for the engines that only knew its DPS (TBC
+-- and Mists; Forever and Classic Era read both in ns.ForeverItemStats and count them the same
+-- way). Returns the DPS with the speed counted in, and what the proc adds as damage per second.
+--   n: how many strikes a minute the spec lands for the weapon's own damage beside its white
+--      swings. A slower weapon of the same DPS hits harder with each of them, so the DPS counts
+--      times (60 + n x speed) / (60 + n x usual speed). Never in the off hand.
+--   usual: the speed the weights were set for - { two, one, dagger, ranged }; without it, the
+--      speed the game normalizes that kind of weapon to (ns.fvUsualSpeed).
+-- The proc is read by ns.fvProcDamage (damage only) and fires ns.FV_PROCS_PER_MIN times a minute.
+ns.wxSeen = {}
+ns.weaponExtras = function(link, dps, n, loc, ranged, offhand, usual)
+  local x = ns.wxSeen[link]
+  if not x then
+    x = {}
+    scanTip:SetOwner(UIParent, "ANCHOR_NONE")
+    scanTip:ClearLines()
+    if pcall(scanTip.SetHyperlink, scanTip, link) then
+      local pr = ns.fvProc
+      for i = 2, scanTip:NumLines() do
+        local rf = not x.speed and _G["StatCapScanTipTextRight" .. i]
+        local rt = rf and (not rf.IsShown or rf:IsShown()) and rf:GetText()
+        if type(rt) == "string" and not (issecretvalue and issecretvalue(rt)) then
+          local sp = rt:match("(%d+[%.,]%d%d)%s*$")
+          sp = sp and tonumber((sp:gsub(",", ".")))
+          if sp and sp >= 0.5 and sp <= 6 then x.speed = sp end
+        end
+        local fs = _G["StatCapScanTipTextLeft" .. i]
+        local text = fs and fs:GetText()
+        if type(text) == "string" and not (issecretvalue and issecretvalue(text)) and ns.fvProcDamage then
+          local low = ns.lower(text)
+          local hit = (pr and pr ~= "" and low:sub(1, #pr) == pr and low:sub(#pr + 1))
+            or low:match("^chance on hit:(.*)")
+          if hit then
+            local d = ns.fvProcDamage(hit)
+            if d > 0 then x.proc = (x.proc or 0) + d end
+          end
+        end
+      end
+    end
+    if x.speed then ns.wxSeen[link] = x end     -- an item the client has not loaded yet is read again
+  end
+  if n and x.speed and not offhand then
+    local u
+    if usual then
+      local _, _, _, _, _, classID, sub = GetItemInfoInstant(link)
+      u = (ranged and usual.ranged) or (loc == "INVTYPE_2HWEAPON" and usual.two)
+        or ((classID == 2 and sub == 15) and usual.dagger) or usual.one
+    else
+      u = ns.fvUsualSpeed(link, loc, ranged)
+    end
+    dps = dps * (60 + n * x.speed) / (60 + n * u)
+  end
+  return dps, (x.proc or 0) * (ns.FV_PROCS_PER_MIN or 1) / 60
+end
+-- TBC: the strikes a minute, by spec. An ESTIMATE from each strike's cooldown and what the rage,
+-- energy or mana of a fight allows, as ns.FV_STRIKES is for Forever and Classic Era: Mortal
+-- Strike and Whirlwind for Arms, Whirlwind for Fury (Bloodthirst hits off attack power), Crusader
+-- Strike and the Seal of Command swings for Retribution, Sinister Strike, Mutilate, Backstab and
+-- Hemorrhage for a rogue, Stormstrike and the Windfury swings for Enhancement, Multi-Shot for a
+-- hunter (Steady Shot counts the bow's DPS, not its swing). A tank, a caster and a cat have none.
+ns.TBC_STRIKES = {
+  ["WARRIOR/Arms"] = 12, ["WARRIOR/Fury"] = 5, ["PALADIN/Retribution"] = 14,
+  ["ROGUE/Assassination"] = 10, ["ROGUE/Combat"] = 12, ["ROGUE/Subtlety"] = 9,
+  ["SHAMAN/Enhancement"] = 8,
+  ["HUNTER/Beast Mastery"] = 4, ["HUNTER/Marksmanship"] = 6, ["HUNTER/Survival"] = 6,
+}
+
 -- FALLBACK ONLY since 1.1.14. These patterns are English, which is exactly the
 -- bug: on any other client not one of them matched, so every item scored as if
 -- it had no stats at all and the whole gear compare was meaningless. The stats
@@ -1188,7 +1255,15 @@ local function scoreItem(link, role, weights, s, gemmed, offhand)
   else dpsSlot = MELEE_WEAPONS[equipLoc] end
   if dpsSlot and (weights.weaponDPS or 0) > 0 then
     local dps = getWeaponDPS(link)
-    if dps then score = score + dps * weights.weaponDPS * (offhand and 0.5 or 1) end
+    if dps then
+      -- its speed, for the hand the spec's strikes are made with, and what its "Chance on hit:"
+      -- deals (in either hand, for its full damage): counted as on Forever and Classic Era
+      local add = 0
+      if ns.weaponExtras then
+        dps, add = ns.weaponExtras(link, dps, curCtx.strikes, equipLoc, role == "ranged", offhand)
+      end
+      score = score + (dps * (offhand and 0.5 or 1) + add) * weights.weaponDPS
+    end
   end
   return score
 end
@@ -4238,6 +4313,22 @@ Whole.MISTS_WDPS = {
 }
 Whole.MISTS_WDPS_TANK = { 1.0 }      -- no source lists a tank's weapon DPS: an estimate, one primary point
 Whole.MISTS_WDPS_OTHER = { 1.5 }     -- a melee or ranged spec the table does not name
+-- Weapon speed (ns.weaponExtras). The weights above are set for the weapons of the level, and
+-- those come at one speed per kind: of the 1,416 weapons of item level 450 and up in the game's
+-- data (wago.tools, 24 Dec 2026) 187 of 430 two-handers swing at 3.6, 440 of 558 one-handers at
+-- 2.6, 145 of 190 daggers at 1.8 and 122 of 232 ranged weapons at 3.0. So a weapon of that speed
+-- counts as before, and only an odd one - mostly a levelling weapon - moves.
+Whole.MISTS_SPEED = { two = 3.6, one = 2.6, dagger = 1.8, ranged = 3.0 }
+-- The strikes a minute that hit for the weapon's own damage, by spec: an ESTIMATE from each
+-- strike's cooldown, not measured. A monk's strikes count the weapon's DPS and not its swing, a
+-- cat's and a bear's count neither, a tank has none.
+Whole.MISTS_STRIKES = {
+  ["WARRIOR/Arms"] = 20, ["WARRIOR/Fury"] = 14, ["PALADIN/Retribution"] = 18,
+  ["DEATHKNIGHT/Frost"] = 18, ["DEATHKNIGHT/Unholy"] = 12,
+  ["ROGUE/Assassination"] = 10, ["ROGUE/Combat"] = 18, ["ROGUE/Subtlety"] = 14,
+  ["SHAMAN/Enhancement"] = 8,
+  ["HUNTER/Beast Mastery"] = 20, ["HUNTER/Marksmanship"] = 20, ["HUNTER/Survival"] = 20,
+}
 Whole.MISTS_PRIMARY = { "Strength", "Agility", "Stamina", "Intellect", "Spirit" }   -- UnitStat's order
 
 -- Everything one item gives: { [stat name] = amount, dps = n }
@@ -4336,7 +4427,13 @@ function Whole.mistsScore(ctx, link, st, offhand)
     local k = Whole.MISTS_WDPS[ctx.class .. "/" .. tostring(ctx.spec)]
       or (ctx.sd.role == "TANK" and Whole.MISTS_WDPS_TANK) or Whole.MISTS_WDPS_OTHER
     local per = (loc ~= "INVTYPE_2HWEAPON" and not ranged and k.oneHand) or k[1]
-    score = score + st.dps * per * (w[ctx.sd.primary] or 0.1) * (offhand and (k.oh or 0.5) or 1)
+    -- its speed and its "Chance on hit:" (ns.weaponExtras): the proc counts in full in either hand
+    local dps, add = st.dps, 0
+    if ns.weaponExtras then
+      dps, add = ns.weaponExtras(link, dps, Whole.MISTS_STRIKES[ctx.class .. "/" .. tostring(ctx.spec)], loc,
+        ranged, offhand, Whole.MISTS_SPEED)
+    end
+    score = score + (dps * (offhand and (k.oh or 0.5) or 1) + add) * per * (w[ctx.sd.primary] or 0.1)
   end
   return score
 end
@@ -5135,6 +5232,7 @@ function Refresh()
   local s = ReadStats()
   curCtx.role = sd.role
   curCtx.weights = sd.weights or D.WEIGHTS[sd.role] or {}
+  curCtx.strikes = ns.TBC_STRIKES[tostring(class) .. "/" .. tostring(spec)]
   curCtx.context = context
   curCtx.charTotal = nil   -- gear changed or context flipped: total is stale
   wipe(bagCache)
@@ -7090,6 +7188,23 @@ local function DumpPanel()
       total = CharTotalScore(curCtx.role, curCtx.weights or {}, ReadStats())
     end
     d.whole = { verdicts = verdicts, character = total }
+    -- TBC and Mists: each worn item's points, as Forever's dump has them in character.worn, so
+    -- a number seen in the game can be counted again (CoachProbe/regn_efter.py). On Mists the
+    -- stats that fill a cap are not in an item's own points: they are valued together.
+    if MISTS or (curCtx.role and not (FOREVER or ns.ERA or RETAIL)) then
+      local ctx = MISTS and Whole.mistsCtx()
+      local role, weights, s = curCtx.role, curCtx.weights or {}, (not MISTS) and ReadStats() or nil
+      local worn = {}
+      for slot = 1, 18 do
+        local link = slot ~= 4 and GetInventoryItemLink("player", slot)
+        local pts
+        if link and MISTS then pts = ctx and Whole.mistsScore(ctx, link, Whole.mistsStats(link), slot == 17)
+        elseif link then pts = scoreItem(link, role, weights, s, false, slot == 17) end
+        if pts then worn[#worn + 1] = string.format("slot%d %s: %.2f", slot, GetItemInfo(link) or link, pts) end
+      end
+      d.whole.worn = worn
+      d.whole.role, d.whole.strikes = (not MISTS) and role or nil, (not MISTS) and curCtx.strikes or nil
+    end
   end
   d.oldName = ns.oldName
   StatCapDB.panelDump = d
