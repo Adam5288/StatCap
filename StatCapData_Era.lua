@@ -231,54 +231,57 @@ end
 -- between pulls the fight is against downtime - so the leveling guides rank the main stat,
 -- then Stamina and Spirit, and no hit or crit at all. Below the level cap a tree named here
 -- is judged by its class's leveling list instead (the engine: ns.fvLevelingSd); a tree not
--- named keeps its own list. Orders as Warcraft Tavern's WoW Classic leveling guides give them
--- (warcrafttavern.com/wow-classic/guides/<class>-leveling-guide/, undated pages, read 24 Dec
--- 2026). Wowhead's Classic leveling guides (2024/11/18 to 2025/03/20) agree on the first stat
--- everywhere; where they rank Spirit or Stamina differently the note says so. Weapon damage
--- stands first for the trees that swing or shoot - the engine counts it on its own.
+-- named keeps its own list. Orders as Wowhead's WoW Classic leveling guides print them (read
+-- in a browser 24 Dec 2026; each line below carries its page's date). Two classes' Wowhead
+-- guides print no order - shaman and druid - and follow Warcraft Tavern's leveling guides
+-- (warcrafttavern.com/wow-classic/guides/<class>-leveling-guide/, undated, read the same
+-- day). Where a guide ranks two stats alike ("Agility = Spirit") the class's main stat stands
+-- first. Weapon damage stands first for the trees that swing or shoot - the engine counts it
+-- on its own.
+local LV = "Stat priority while leveling: Wowhead's WoW Classic %s leveling guide, %s."
 local TAVERN = "Stat priority while leveling: Warcraft Tavern's WoW Classic %s leveling guide, read 24 Dec 2026."
 E.leveling = {
   WARRIOR = {
-    stats = { "Strength", "Stamina", "Agility", "Spirit" },
-    notes = "Leveling: weapon damage first, then strength. Stamina keeps you standing, agility adds crit and dodge, spirit cuts the time spent eating. Hit matters little against mobs of your own level.",
-    source = TAVERN:format("Warrior"),
+    stats = { "Strength", "Stamina", "Armor", "Agility", "Spirit" },
+    notes = "Leveling: weapon damage first, then strength. Stamina and armor keep you standing, agility adds crit and dodge, spirit cuts the time spent eating. Hit matters little against mobs of your own level.",
+    source = LV:format("Warrior", "2025/03/20"),
   },
   PALADIN = {
     trees = { Retribution = true, Protection = true },
-    stats = { "Strength", "Agility", "Stamina", "Intellect", "Spirit" },
-    notes = "Leveling: a slow two-hander with high damage first, then strength, agility and stamina; intellect and spirit keep the mana coming. Wowhead's guide ranks spirit as high as strength.",
-    source = TAVERN:format("Paladin"),
+    stats = { "Strength", "Spirit", "Agility", "Stamina", "Intellect" },
+    notes = "Leveling: a slow two-hander with high damage first. The guide ranks strength and spirit alike - spirit keeps the mana coming between pulls - then agility, stamina and intellect.",
+    source = LV:format("Paladin", "2025/03/20"),
   },
   HUNTER = {
-    stats = { "Agility", "Intellect", "Spirit", "Stamina", "Strength" },
-    notes = "Leveling: the ranged weapon's damage first, then agility; intellect and spirit mean less drinking, stamina for you and your pulls. Wowhead's guide ranks spirit as high as agility.",
-    source = TAVERN:format("Hunter"),
+    stats = { "Agility", "Spirit", "Stamina", "Intellect", "Strength" },
+    notes = "Leveling: the ranged weapon's damage first. The guide ranks agility and spirit alike - spirit means less drinking and eating - then stamina and intellect alike, and strength last.",
+    source = LV:format("Beast Mastery Hunter", "2024/11/20"),
   },
   ROGUE = {
-    stats = { "Agility", "Strength", "Stamina", "Spirit" },
-    notes = "Leveling: weapon damage first - a slow main hand for Sinister Strike - then agility, strength and stamina.",
-    source = TAVERN:format("Rogue"),
+    stats = { "Agility", "Spirit", "Strength", "Stamina" },
+    notes = "Leveling: weapon damage first - a slow main hand for Sinister Strike. The guide ranks agility and spirit alike, spirit for the health back between fights, then strength and stamina.",
+    source = LV:format("Rogue", "2025/03/20"),
   },
   PRIEST = {
     stats = { "Spirit", "Spell Damage", "Intellect", "Stamina" },
     notes = "Leveling: spirit first - Spirit Tap turns every kill into mana - then spell damage, intellect and stamina. Until about level 40 a good wand does much of the killing.",
-    source = TAVERN:format("Priest"),
+    source = LV:format("Priest", "2025/03/20"),
   },
   SHAMAN = {
     trees = { Enhancement = true },
     stats = { "Strength", "Agility", "Stamina", "Intellect", "Spirit" },
-    notes = "Leveling: weapon damage first, then strength and agility (Wowhead's guide ranks the two alike), stamina, and intellect for the mana your shocks and heals cost.",
+    notes = "Leveling: weapon damage first, then strength and agility, stamina, and intellect for the mana your shocks and heals cost.",
     source = TAVERN:format("Shaman"),
   },
   MAGE = {
-    stats = { "Spell Damage", "Intellect", "Stamina", "Spirit" },
-    notes = "Leveling: spell damage first, then intellect for a bigger mana pool; stamina and spirit follow. Wowhead's guide puts spirit ahead of stamina.",
-    source = TAVERN:format("Mage"),
+    stats = { "Spell Damage", "Intellect", "Spirit", "Stamina" },
+    notes = "Leveling: spell damage first, then intellect for a bigger mana pool, spirit close behind it, and stamina.",
+    source = LV:format("Frost Mage", "2024/11/18"),
   },
   WARLOCK = {
     stats = { "Spell Damage", "Stamina", "Intellect", "Spirit" },
     notes = "Leveling: spell damage first, then stamina - Life Tap turns it into mana - then intellect and spirit. Until the late thirties a good wand does much of the killing.",
-    source = TAVERN:format("Warlock"),
+    source = LV:format("Warlock", "2024/11/18"),
   },
   DRUID = {
     trees = { ["Feral (Cat)"] = true, ["Feral (Bear)"] = true },
