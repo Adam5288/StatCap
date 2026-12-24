@@ -4244,6 +4244,34 @@ do
     Parry = true, Block = true, Expertise = true, Haste = true, ["Spell Haste"] = true }
   ns.FV_PCT_SHARE = 0.015
 
+  -- Hit against its cap (24 Dec 2026). The panel knows where the character stands against the
+  -- cap it plays to (the hit bar: Forever's own cap, Classic Era's with the weapon skill in it),
+  -- and the verdicts now ask: hit below the cap is worth its price, hit past it a small rest -
+  -- a twentieth, or a fifth for a spec that dual wields, whose white swings still gain. Before
+  -- this a character at 9% read one more percent of hit like one at 0%.
+  -- A head: { x0 = hit past the cap in percent (negative: still missing), over = the rest }.
+  -- The worn gear's hit is valued together against the cap (ns.ForeverCharTotal), and a swap by
+  -- the hit it adds or takes from where the character stands (ns.ForeverEvalItem); an item's
+  -- own points leave the stat out wherever a head is handed in. Without a hit bar - no panel
+  -- drawn yet, a healer, a value the game withholds in combat - hit counts as it always did.
+  ns.fvHeads = function(rows, sd)
+    local h
+    for _, r in ipairs(rows or {}) do
+      local stat = tostring(r.kind or r.label or ""):lower():find("spell", 1, true) and "Spell Hit" or "Hit"
+      if type(r.cur) == "number" and type(r.cap) == "number" and not (h and h[stat]) then
+        h = h or {}
+        h[stat] = { x0 = r.cur - r.cap, over = (stat == "Hit" and sd and sd.dw) and 0.2 or 0.05 }
+      end
+    end
+    return h
+  end
+  -- what d percent more (or less) of the stat is worth from x0 on, in percents at full price
+  ns.fvCapGain = function(b, d, x0)
+    x0 = x0 or b.x0
+    local function f(x) return math.min(x, 0) + b.over * math.max(x, 0) end
+    return f(x0 + d) - f(x0)
+  end
+
   -- s: the item's stats, when the caller has read them already. offhand: it sits (or would
   -- sit) in the off hand, which strikes for half damage - its weapon DPS counts half. Counted
   -- in full, a one-hander with +5.6 DPS over the off-hand read BIG (+8% overall) for a level-36
@@ -4251,13 +4279,15 @@ do
   -- chance may cost (0 leaves the chances out; nil prices them in full, as the tests ask).
   -- parts, sign: a table that takes each stat's points (times sign), for the reckoning the
   -- tooltip shows - the new item with +1, the one it replaces with -1.
-  ns.ForeverItemScore = function(link, sd, equipLoc, s, offhand, cap, parts, sign)
+  -- heads: the stats valued against a cap elsewhere (ns.fvHeads) - left out of the item's points.
+  ns.ForeverItemScore = function(link, sd, equipLoc, s, offhand, cap, parts, sign, heads)
     local w = listWeights(sd)
     s = s or ns.ForeverItemStats(link)
     local score = 0
     for name, v in pairs(s) do
       local price, weight = ns.fvPrice(name, sd, w, link)
       if price and cap and ns.fvPct[name] then price = math.min(price, cap) end
+      if heads and heads[name] then price = nil end
       if price then
         score = score + v * price * weight
         if parts then
@@ -4322,6 +4352,11 @@ do
       key[#key + 1] = v
     end
     ns.fvEff = eff
+    local heads = ns.fvHead
+    for _, stat in ipairs({ "Hit", "Spell Hit" }) do
+      local b = heads and heads[stat]
+      key[#key + 1] = b and string.format("%.2f/%.2f", b.x0, b.over) or "-"
+    end
     key = table.concat(key, ";")
     local c = ns.fvTotal
     if c and c.key == key then return c.total, c.gear, c.own end
@@ -4343,8 +4378,19 @@ do
     -- what 1% of a chance may cost: a share of the character without its chances
     local cap = ns.FV_PCT_SHARE * (base + own)
     local gear = 0
-    for _, it in ipairs(items) do gear = gear + ns.ForeverItemScore(it[1], sd, nil, it[2], it[3], cap) end
-    ns.fvTotal = { key = key, total = gear + own, gear = gear, own = own, cap = cap }
+    for _, it in ipairs(items) do gear = gear + ns.ForeverItemScore(it[1], sd, nil, it[2], it[3], cap, nil, nil, heads) end
+    -- the worn gear's hit, valued together against the cap: from the character without it to where it stands
+    local capped = {}
+    for stat, b in pairs(heads or {}) do
+      local wornHit = 0
+      for _, it in ipairs(items) do wornHit = wornHit + (it[2][stat] or 0) end
+      local price, weight = ns.fvPrice(stat, sd, w, items[1] and items[1][1])
+      if price and wornHit ~= 0 then
+        capped[stat] = math.min(price, cap) * weight * ns.fvCapGain(b, wornHit, b.x0 - wornHit)
+        gear = gear + capped[stat]
+      end
+    end
+    ns.fvTotal = { key = key, total = gear + own, gear = gear, own = own, cap = cap, heads = heads, capped = capped }
     return gear + own, gear, own
   end
 
@@ -4397,36 +4443,59 @@ do
     -- hand (its DPS in full) or the off hand (half). Of two equal gains an empty slot wins:
     -- the new ring goes there and nothing is given up. "Empty" means no item at all - a staff
     -- that scores nothing for a caster is still worn.
+    -- Hit against its cap (ns.fvHeads): the swap's hit, from where the character stands
+    local heads = ns.fvTotal and ns.fvTotal.heads
+    local listW = heads and listWeights(sd)
+    local function capGain(olds, parts)
+      local v = 0
+      for stat, b in pairs(heads or {}) do
+        local d = st[stat] or 0
+        for _, es in ipairs(olds) do d = d - (es[stat] or 0) end
+        local price, weight = ns.fvPrice(stat, sd, listW, link)
+        if price and d ~= 0 then
+          local pts = math.min(price, cap or price) * weight * ns.fvCapGain(b, d)
+          v = v + pts
+          if parts then parts[stat] = (parts[stat] or 0) + pts end
+        end
+      end
+      return v
+    end
     local delta, empty, best
     if combined then
-      local eqScore = 0
+      local eqScore, olds = 0, {}
       empty = true
       for _, slot in ipairs(list) do
         local eqLink = GetInventoryItemLink("player", slot)
         if eqLink then
-          eqScore, empty = eqScore + ns.ForeverItemScore(eqLink, sd, nil, nil, slot == 17, cap), false
+          local es = ns.ForeverItemStats(eqLink)
+          olds[#olds + 1] = es
+          eqScore, empty = eqScore + ns.ForeverItemScore(eqLink, sd, nil, es, slot == 17, cap, nil, nil, heads), false
         end
       end
-      delta = ns.ForeverItemScore(link, sd, equipLoc, st, nil, cap) - eqScore
+      delta = ns.ForeverItemScore(link, sd, equipLoc, st, nil, cap, nil, nil, heads) - eqScore + capGain(olds)
     else
       for _, slot in ipairs(list) do
         local eqLink = GetInventoryItemLink("player", slot)
-        local sc = eqLink and ns.ForeverItemScore(eqLink, sd, nil, nil, slot == 17, cap) or 0   -- an empty slot scores 0
-        local d = ns.ForeverItemScore(link, sd, equipLoc, st, slot == 17, cap) - sc
+        local es = eqLink and ns.ForeverItemStats(eqLink)
+        local sc = eqLink and ns.ForeverItemScore(eqLink, sd, nil, es, slot == 17, cap, nil, nil, heads) or 0   -- an empty slot scores 0
+        local d = ns.ForeverItemScore(link, sd, equipLoc, st, slot == 17, cap, nil, nil, heads) - sc + capGain({ es })
         if not delta or d > delta or (d == delta and not eqLink) then delta, empty, best = d, not eqLink, slot end
       end
     end
     -- The reckoning: what the gain is made of, stat by stat, and what it was measured against.
     -- The same scoring once more, the new item added and the worn one taken away.
-    local parts, against = {}, {}
-    ns.ForeverItemScore(link, sd, equipLoc, st, (not combined) and best == 17, cap, parts, 1)
+    local parts, against, olds = {}, {}, {}
+    ns.ForeverItemScore(link, sd, equipLoc, st, (not combined) and best == 17, cap, parts, 1, heads)
     for _, slot in ipairs(combined and list or { best }) do
       local eqLink = GetInventoryItemLink("player", slot)
       if eqLink then
-        ns.ForeverItemScore(eqLink, sd, nil, nil, slot == 17, cap, parts, -1)
+        local es = ns.ForeverItemStats(eqLink)
+        olds[#olds + 1] = es
+        ns.ForeverItemScore(eqLink, sd, nil, es, slot == 17, cap, parts, -1, heads)
         against[#against + 1] = GetItemInfo(eqLink) or (eqLink:match("%[(.-)%]")) or "item"
       end
     end
+    capGain(olds, parts)
     local why = { vs = #against > 0 and table.concat(against, " + ") or nil, rows = {} }
     for stat, pts in pairs(parts) do
       -- to the nearest tenth, a loss as a gain: floor(x - 0.5) took every loss a tenth too far
@@ -4669,6 +4738,8 @@ local function RefreshForever()
   elseif class == "HUNTER" then hitRow("Ranged hit", hitRanged, target.melee)
   elseif HYBRID[class] then hitRow("Melee hit", hitMelee, target.melee); hitRow("Spell hit", hitSpell, target.spell)
   else hitRow("Melee hit", hitMelee, target.melee) end
+  -- the verdicts value hit against the cap these bars show (ns.fvHeads), for the list they judge by
+  ns.fvHead = (own and ns.fvSd and ns.fvHeads) and ns.fvHeads(hitRows, sd) or nil
 
   -- WEAPON SKILL & DEFENSE: only what is in your hands, then Defense. A skill for a
   -- weapon you are not holding is noise, so it gets no bar. A pure caster never
@@ -5673,6 +5744,8 @@ UI.RefreshEra = function()
     local sk = capSkill(mhSkill, mhMod)
     if h then hitRows[1] = { label = "Hit", cur = h, cap = hitCap(sk), skill = sk } end
   end
+  -- the verdicts value hit against the cap this bar shows (ns.fvHeads), for the list they judge by
+  ns.fvHead = (ns.fvSd and ns.fvHeads) and ns.fvHeads(hitRows, sd) or nil
   local versus = vsBoss and "raid bosses" or ("level " .. level)
   for _, r in ipairs(hitRows) do r.label = r.label .. " vs " .. versus end
 
@@ -7887,8 +7960,13 @@ local function DumpPanel()
         local link = ns.fvSd and slot ~= 4 and GetInventoryItemLink("player", slot)
         if link then
           worn[#worn + 1] = string.format("slot%d %s: %.2f", slot, GetItemInfo(link) or link,
-            ns.ForeverItemScore(link, ns.fvSd, nil, nil, slot == 17, cap))
+            ns.ForeverItemScore(link, ns.fvSd, nil, nil, slot == 17, cap, nil, nil, ns.fvTotal and ns.fvTotal.heads))
         end
+      end
+      -- hit valued against its cap stands apart from the items: one line per cap, the worn gear's hit together
+      for stat, pts in pairs(ns.fvTotal and ns.fvTotal.capped or {}) do
+        local b = ns.fvTotal.heads[stat]
+        worn[#worn + 1] = string.format("slot0 %s against its cap (%+.1f%% from it): %.2f", stat, b.x0, pts)
       end
       total = { total = t, gear = gearPart, own = ownPart, cap = cap, worn = worn,
                 pick = (pc or "?") .. " / " .. (ps or "none"),
