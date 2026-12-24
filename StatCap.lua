@@ -89,6 +89,25 @@ ns.Remember = function(t, link, v)
   t[link] = v
   return v
 end
+-- A fault in our own code must not flood the player's error window: the hook under the tooltip
+-- runs for every item the mouse passes, and a badge for every bag slot. The call is protected;
+-- the first fault of each kind goes to the game's error handler (the error window and BugSack
+-- show it once, with file and line), the rest are counted. /stc dump lists the counts.
+ns.faults = {}
+ns.guardTail = function(what, ok, a, b, c)
+  if ok then return a, b, c end
+  local n = (ns.faults[what] or 0) + 1
+  ns.faults[what] = n
+  if n == 1 then
+    ns.faults[what .. " said"] = tostring(a)
+    local h = type(geterrorhandler) == "function" and geterrorhandler()
+    if type(h) == "function" then h("StatCap (" .. what .. "): " .. tostring(a)) end
+  end
+  return nil
+end
+ns.Guard = function(what, fn, ...)
+  return ns.guardTail(what, pcall(fn, ...))
+end
 -- The game's own stat table for an item (GetItemStats), read once per link.
 ns.itemStats = function(link)
   local t = ns.seen.item[link]
@@ -1980,7 +1999,8 @@ local function bagUpgradePct(link)
   if not curCtx.role and not RETAIL and not ns.ERA and not MISTS then return nil end
   local c = bagCache[link]
   if c == nil then
-    local r = evalItem(link)
+    local r
+    if ns.Guard then r = ns.Guard("badge", evalItem, link) else r = evalItem(link) end
     local p = shownPct(r)
     -- pct == nil with a positive gain means the slot is EMPTY -> big upgrade
     -- our badges mark YOUR build's gear; another spec's weapon gets only its
@@ -2233,7 +2253,8 @@ ns.HoverRefresh = function()
   end
 end
 
-local function AddVerdict(tt, link, resize)
+local function AddVerdict(tt, link, resize, guarded)
+  if not guarded and ns.Guard then return ns.Guard("tooltip", AddVerdict, tt, link, resize, true) end
   if not link then RestoreHintFonts(); return end
   if tt.scLink == link then return end   -- our line is on this tooltip already: nothing new to reckon
   local r = evalItem(link)
@@ -6337,8 +6358,8 @@ local function ScheduleRefresh()
   if pending then return end
   pending = true
   if C_Timer and C_Timer.After then
-    C_Timer.After(0.15, function() pending = false; Refresh() end)
-  else pending = false; Refresh() end
+    C_Timer.After(0.15, function() pending = false; ns.Guard("panel", Refresh) end)
+  else pending = false; ns.Guard("panel", Refresh) end
 end
 ns.ScheduleRefresh = ScheduleRefresh
 
@@ -8086,6 +8107,7 @@ local function DumpPanel()
     end
   end
   d.oldName = ns.oldName
+  if next(ns.faults) ~= nil then d.faults = ns.faults end
   StatCapDB.panelDump = d
   print("|cffffd100StatCap|r: panel written (" .. #d.bars .. " bars, " .. #d.lines .. " lines) - /reload saves it to disk.")
 end
