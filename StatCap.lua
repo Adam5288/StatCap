@@ -3598,7 +3598,7 @@ do
       end
       local school = name:match("^(%a+) Damage$")
       if school and school ~= "Spell" then
-        if not (sd.school and sd.school[school]) then return nil end
+        if not (sd.fvSchool and sd.fvSchool[school]) then return nil end
         return price, w["Spell Damage"] or 0.1
       end
       if name == "Spell Penetration" then return price, w[name] or w["Spell Piercing"] or 0.1 end
@@ -3619,10 +3619,12 @@ do
     if not fights then return nil end
     return BUDGET["Weapon Skill"], w["Weapon Skill"] or 0.1
   end
-  -- the school a spec casts rides on its list (ns.ForeverSpec copies it onto Forever's own)
+  -- the school a spec casts rides on its list (ns.ForeverSpec copies it onto Forever's own).
+  -- Under a name of its own: the Era list's `school` is a number its panel reads the school's
+  -- talent hit, spell crit and spell damage with, and must stay what the data file says.
   for class, cd in pairs((D.era and D.era.classes) or {}) do
     for spec, sd in pairs(cd.specs or {}) do
-      sd.school = ns.fvSchools[class .. "/" .. spec]
+      sd.fvSchool = ns.fvSchools[class .. "/" .. spec]
       sd.strikes = ns.FV_STRIKES[class .. "/" .. spec]
     end
   end
