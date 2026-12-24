@@ -740,7 +740,8 @@ end
 
 -- A weapon's speed and its "Chance on hit:" line, for the engines that only knew its DPS (TBC
 -- and Mists; Forever and Classic Era read both in ns.ForeverItemStats and count them the same
--- way). Returns the DPS with the speed counted in, and what the proc adds as damage per second.
+-- way). Returns the DPS with the speed counted in, what the proc adds as damage per second, and
+-- the stats it gives for a while, averaged over the time ({ [stat] = amount }, ns.fvProcBuff).
 --   n: how many strikes a minute the spec lands for the weapon's own damage beside its white
 --      swings. A slower weapon of the same DPS hits harder with each of them, so the DPS counts
 --      times (60 + n x speed) / (60 + n x usual speed). Never in the off hand.
@@ -773,10 +774,15 @@ ns.weaponExtras = function(link, dps, n, loc, ranged, offhand, usual)
           if hit then
             local d = ns.fvProcDamage(hit)
             if d > 0 then x.proc = (x.proc or 0) + d end
+            local buff, extra = ns.fvProcBuff(hit)
+            for name, v in pairs(buff or {}) do x.buff = x.buff or {}; x.buff[name] = (x.buff[name] or 0) + v end
+            if extra then x.extra = (x.extra or 0) + extra end
           end
         end
       end
     end
+    -- an extra attack is one more white swing: the weapon's DPS times its speed
+    if x.extra and x.speed then x.proc = (x.proc or 0) + x.extra * dps * x.speed end
     if x.speed then ns.wxSeen[link] = x end     -- an item the client has not loaded yet is read again
   end
   if n and x.speed and not offhand then
@@ -790,7 +796,7 @@ ns.weaponExtras = function(link, dps, n, loc, ranged, offhand, usual)
     end
     dps = dps * (60 + n * x.speed) / (60 + n * u)
   end
-  return dps, (x.proc or 0) * (ns.FV_PROCS_PER_MIN or 1) / 60
+  return dps, (x.proc or 0) * (ns.FV_PROCS_PER_MIN or 1) / 60, x.buff
 end
 -- TBC: the strikes a minute, by spec. An ESTIMATE from each strike's cooldown and what the rage,
 -- energy or mana of a fight allows, as ns.FV_STRIKES is for Forever and Classic Era: Mortal
@@ -798,6 +804,7 @@ end
 -- Strike and the Seal of Command swings for Retribution, Sinister Strike, Mutilate, Backstab and
 -- Hemorrhage for a rogue, Stormstrike and the Windfury swings for Enhancement, Multi-Shot for a
 -- hunter (Steady Shot counts the bow's DPS, not its swing). A tank, a caster and a cat have none.
+ns.TBC_PROC_STAT = { Strength = "strength", Agility = "agility", ["Attack Power"] = "ap", ["Haste Rating"] = "haste" }
 ns.TBC_STRIKES = {
   ["WARRIOR/Arms"] = 12, ["WARRIOR/Fury"] = 5, ["PALADIN/Retribution"] = 14,
   ["ROGUE/Assassination"] = 10, ["ROGUE/Combat"] = 12, ["ROGUE/Subtlety"] = 9,
@@ -1258,11 +1265,15 @@ local function scoreItem(link, role, weights, s, gemmed, offhand)
     if dps then
       -- its speed, for the hand the spec's strikes are made with, and what its "Chance on hit:"
       -- deals (in either hand, for its full damage): counted as on Forever and Classic Era
-      local add = 0
+      local add, buff = 0, nil
       if ns.weaponExtras then
-        dps, add = ns.weaponExtras(link, dps, curCtx.strikes, equipLoc, role == "ranged", offhand)
+        dps, add, buff = ns.weaponExtras(link, dps, curCtx.strikes, equipLoc, role == "ranged", offhand)
       end
       score = score + (dps * (offhand and 0.5 or 1) + add) * weights.weaponDPS
+      for name, v in pairs(buff or {}) do      -- what its proc gives for a while, at the stat's weight
+        local stat = ns.TBC_PROC_STAT[name]
+        if stat then score = score + v * effWeight(stat, weights[stat], role, s) end
+      end
     end
   end
   return score
@@ -3419,10 +3430,13 @@ do
   -- Era), so the tooltip is the one source that is right on both. Only damage counts - a stun,
   -- a slow or a buff reads as nothing. A range ("173 to 196") reads in every language by the
   -- word between its two numbers; a single number of damage, at once or over time, reads in
-  -- English. Not counted: what a line adds on a condition ("50% increased damage to targets
-  -- below 25% health").
+  -- English. A line that hits harder below a share of the target's health ("50% increased damage
+  -- to targets below 25% health", Forever's wording) counts that: the target is taken to lose
+  -- its health evenly, so it is below 25% for a quarter of the fight - an estimate.
   ns.FV_RANGE = { " to ", " bis ", " à ", " a ", " до ", "~", "到", "至", " %- ", "%-" }
   ns.fvProcDamage = function(t)
+    local more, below = t:match("(%d+)%% increased damage to targets below (%d+)%% health")
+    more = more and (1 + tonumber(more) / 100 * math.min(1, tonumber(below) / 100)) or 1
     t = t:gsub("health", "")
     if t:find("heal", 1, true) or t:find("absorb", 1, true) then return 0 end
     local sum = 0
@@ -3439,12 +3453,37 @@ do
     end)
     for n in t:gmatch("(%d+) %a* ?damage") do sum = sum + tonumber(n) end
     for n in t:gmatch("steals (%d+) life") do sum = sum + tonumber(n) end
-    return sum
+    return sum * more
   end
   -- A weapon fires such a line about once a minute whatever its speed: the game gives a weapon
   -- with no rate of its own a chance per hit that grows with its speed (all but 16 of the 373
   -- such weapons in Classic Era's data carry no rate of their own).
   ns.FV_PROCS_PER_MIN = 1
+  -- What a "Chance on hit:" line gives that is no damage of its own, where it is plainly more
+  -- damage (English wordings; 33 of Classic Era's 363 such weapons and 13 of TBC's 258 carry one,
+  -- wago.tools 24 Dec 2026 - Ironfoe, Thrash Blade, Flurry Axe, Destiny, The Jackhammer):
+  --   * a stat for a while ("Increases Strength by 120 for 30 sec"): the stat times the share
+  --     of the time it is up, a proc a minute (ns.FV_PROCS_PER_MIN) - 60 Strength there;
+  --   * attack speed for a while: that percent of haste, the same way;
+  --   * extra attacks ("Grants 2 extra attacks on your next swing"): that many white swings.
+  -- Returns { [stat] = average amount } (or nil) and the number of extra attacks (or nil). A
+  -- stun, a slow, armor taken off the target, a shield and a heal stay uncounted.
+  ns.FV_PROC_STAT = { strength = "Strength", agility = "Agility", ["attack power"] = "Attack Power",
+    ["haste rating"] = "Haste Rating" }
+  ns.fvProcBuff = function(t)
+    local out, extra
+    local function up(dur) return math.min(1, tonumber(dur) * ns.FV_PROCS_PER_MIN / 60) end
+    for stat, n, dur in t:gmatch("increases? ([%a' ]-) by (%d+) for (%d+) sec") do
+      stat = stat:gsub("^your ", ""):gsub("^the wielder's ", "")
+      local name = ns.FV_PROC_STAT[stat]
+      if name then out = out or {}; out[name] = (out[name] or 0) + tonumber(n) * up(dur) end
+    end
+    local pct, dur = t:match("attack speed by (%d+)%% for (%d+) sec")
+    if pct then out = out or {}; out.Haste = (out.Haste or 0) + tonumber(pct) * up(dur) end
+    local n = t:match("grants (%d+) extra attack")
+    if n then extra = tonumber(n) elseif t:find("grants an extra attack", 1, true) then extra = 1 end
+    return out, extra
+  end
 
   -- Weapon speed. A strike that hits for the weapon's damage (Mortal Strike, Whirlwind, Sinister
   -- Strike, Stormstrike, Aimed Shot, a Seal of Command swing) hits harder with a slower weapon
@@ -3517,6 +3556,9 @@ do
           if hit then
             local d = ns.fvProcDamage(hit)
             if d > 0 then out.proc = (out.proc or 0) + d end
+            local buff, extra = ns.fvProcBuff(hit)
+            for name, v in pairs(buff or {}) do out["Proc " .. name] = (out["Proc " .. name] or 0) + v end
+            if extra then out.extra = (out.extra or 0) + extra end
           end
           -- The client's own lines are anchored at the start of the effect, after "Equip:"
           -- (Korean and Chinese put a qualifier first: "한손 검의 무기 막기 확률이" is parry with
@@ -3551,6 +3593,9 @@ do
       end
     end
     if not out.dps then out.dps = getWeaponDPS(link) end
+    -- an extra attack is one more white swing: the weapon's DPS times its speed
+    if out.extra and out.dps and out.speed then out.proc = (out.proc or 0) + out.extra * out.dps * out.speed end
+    out.extra = nil
     return out
   end
 
@@ -3572,6 +3617,12 @@ do
     return math.max(0.1, math.max(w.Strength or 0, w.Agility or 0) - 0.15)
   end
   ns.fvPrice = function(name, sd, w, link)
+    -- what a "Chance on hit:" line gives for a while (ns.fvProcBuff) is worth what the stat is
+    local buffed = name:match("^Proc (.+)$")
+    if buffed then
+      if buffed == "Haste Rating" then return nil end       -- a rating: not a stat of these clients
+      return ns.fvPrice(buffed, sd, w, link)
+    end
     local price = BUDGET[name]
     if price and ns.ERA and name:match("^%a+ Damage$") then
       price = ns.FV_ERA_SPELL_DAMAGE
@@ -4428,12 +4479,18 @@ function Whole.mistsScore(ctx, link, st, offhand)
       or (ctx.sd.role == "TANK" and Whole.MISTS_WDPS_TANK) or Whole.MISTS_WDPS_OTHER
     local per = (loc ~= "INVTYPE_2HWEAPON" and not ranged and k.oneHand) or k[1]
     -- its speed and its "Chance on hit:" (ns.weaponExtras): the proc counts in full in either hand
-    local dps, add = st.dps, 0
+    local dps, add, buff = st.dps, 0, nil
     if ns.weaponExtras then
-      dps, add = ns.weaponExtras(link, dps, Whole.MISTS_STRIKES[ctx.class .. "/" .. tostring(ctx.spec)], loc,
+      dps, add, buff = ns.weaponExtras(link, dps, Whole.MISTS_STRIKES[ctx.class .. "/" .. tostring(ctx.spec)], loc,
         ranged, offhand, Whole.MISTS_SPEED)
     end
     score = score + (dps * (offhand and (k.oh or 0.5) or 1) + add) * per * (w[ctx.sd.primary] or 0.1)
+    for name, v in pairs(buff or {}) do      -- what its proc gives for a while, at the stat's weight
+      if name == "Haste Rating" then name = "Haste" elseif name == "Haste" then name = nil end   -- a percent: no rating
+      if name and name ~= "Attack Power" and not ctx.capped[name] then
+        score = score + v * (Whole.MISTS_BUDGET[name] or 1) * (w[name] or 0.1)
+      end
+    end
   end
   return score
 end
