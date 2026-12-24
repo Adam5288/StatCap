@@ -1228,6 +1228,7 @@ do
 end
 
 local function statTableFromTooltip(link, patterns)
+  local diag = patterns ~= nil     -- /stc stats reads with patterns of its own: it judges nothing
   patterns = patterns or PARSE_LOCALE
   local t = {}
   if type(link) ~= "string" then return t end
@@ -1235,13 +1236,13 @@ local function statTableFromTooltip(link, patterns)
   scanTip:ClearLines()
   if not pcall(scanTip.SetHyperlink, scanTip, link) then return t end
   local english = (patterns == PARSE)
-  if ns.fxUnread and link then ns.fxUnread[link] = false end
+  if ns.fxUnread and link and not diag then ns.fxUnread[link] = false end
   for i = 2, scanTip:NumLines() do   -- skip line 1 (the item name)
     local fs = _G["StatCapScanTipTextLeft" .. i]
     local text = fs and fs:GetText()
     if text then
       local low = ns.lower(text)
-      local fx = ns.fxLine and link and ns.fxLine(low)
+      local fx = ns.fxLine and link and not diag and ns.fxLine(low)
       local was = fx and ns.fxSum(t)
       -- Skip CONDITIONAL lines - stats you don't actually have by equipping this item:
       --   "Socket Bonus: +6 Attack Power"  -> only pays out once the right gems are in
@@ -2309,7 +2310,8 @@ ns.fxAny = function(link)
 end
 ns.DownSilent = function(link)
   if type(link) ~= "string" then return false end
-  if MISTS or RETAIL then return ns.fxAny(link) and true or false end
+  -- (RETAIL is true on Forever too, which reads its lines itself like Classic Era)
+  if MISTS or (RETAIL and not FOREVER) then return ns.fxAny(link) and true or false end
   return ns.fxUnread[link] == true
 end
 
