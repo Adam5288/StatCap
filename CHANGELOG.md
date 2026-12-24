@@ -3,6 +3,67 @@
 
 ---
 
+# StatCap 1.4.0
+
+*24 December 2026*
+
+## The upgrades in your bags, in one list
+
+The panel now ends with a list of the upgrades lying in your bags, the biggest first, each with
+what it adds to your character and the piece it would replace. The list waits while you fight
+and reads the bags again afterwards. `/stc bags` turns it off and on.
+
+## Your own stat order
+
+Each stat in the panel's list has an up and a down arrow. Move a stat and every upgrade line,
+badge and percent follows your order instead of the guide's. The order is kept per character
+and specialization, the heading says "your own order" while it stands, and one button takes
+you back to the guide's order. TBC shows no arrows: its numbers rest on weights, not on the order.
+
+## "Not an upgrade", said out loud
+
+An item StatCap has judged and found no better than what you wear now says so in a quiet grey
+line, with the loss as a number. Until now such an item said nothing, and nothing could also
+mean "not judged". An item whose worth lies in an effect StatCap cannot count still gets no
+line. `/stc down` turns the grey line off.
+
+## Hold Shift to see what an upgrade is made of
+
+Hold Shift over an item with a StatCap line and the tooltip shows the reckoning: which stats
+the gain comes from, and which piece it is measured against. It works in all five games.
+
+## Weapons, procs and Use effects count
+
+A weapon's speed and its chance-on-hit damage now count on Forever, Classic Era, TBC and Mists. A chance-on-hit
+that gives a stat, attack speed or extra attacks counts too, and a stat an item gives only for
+a while, from a Use effect or a proc, counts as its average and never as if it were always
+up. Retail counts weapon damage for the first time, and on TBC two-handers and tank gear read
+closer to what they are worth.
+
+## Leveling lists
+
+Below the level cap, Forever judges your gear by your class's leveling list and switches to
+your tree's list at the cap. `/stc leveling` turns that off.
+
+## Hit and the cap
+
+On Forever and Classic Era, hit beyond the cap on your hit bar is now worth only a small rest,
+on items, badges and the panel alike. On Classic Era the cap against raid bosses is counted
+with the weapon skill of level 60 from level 55.
+
+## More languages
+
+On Forever and Classic Era, chance-on-hit lines and weapon skill lines are now read in nine
+more languages.
+
+## Lighter on the game
+
+StatCap now does far less work for every tooltip and every bag slot, most of all on TBC,
+Mists and retail.
+
+
+---
+
 # StatCap 1.3.3
 
 *23 December 2026*
