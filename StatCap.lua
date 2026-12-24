@@ -1829,6 +1829,29 @@ local function ApplyGemHints(tt, link, worthGemming)
   end
 end
 
+-- The reckoning under the upgrade line: what the item was measured against, and what each
+-- stat adds or takes, in the same percent of the whole character. Shown while Shift is held
+-- (the key that opens the comparison too), always, or never: /stc why steps through the three.
+ns.AddWhy = function(tt, r, link, resize)
+  local why = r and r.why
+  if not why or #why.rows == 0 or tt.scWhy == link then return end
+  local mode = StatCapDB and StatCapDB.why
+  if mode == "off" or not (mode == "always" or (IsShiftKeyDown and IsShiftKeyDown())) then return end
+  tt.scWhy = link
+  tt:AddLine("against " .. (why.vs or "an empty slot"), 0.6, 0.6, 0.6)
+  local other = 0
+  for i, row in ipairs(why.rows) do
+    if i <= 6 then
+      local up = row[2] > 0
+      tt:AddDoubleLine("  " .. row[1], string.format("%+.1f%%", row[2]), 0.8, 0.8, 0.8, up and 0.25 or 1, up and 1 or 0.35, up and 0.4 or 0.35)
+    else other = other + row[2] end
+  end
+  if other ~= 0 then
+    tt:AddDoubleLine("  the rest", string.format("%+.1f%%", other), 0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
+  end
+  if resize then tt:Show() end
+end
+
 local function AddVerdict(tt, link, resize)
   if not link then RestoreHintFonts(); return end
   local r = evalItem(link)
@@ -1848,6 +1871,8 @@ local function AddVerdict(tt, link, resize)
   -- The prefix speaks in the Coach series' mint - the one colour no Blizzard
   -- tooltip line uses, and the same voice TrinketCoach already answers in.
   tt:AddLine("|cff33ff99StatCap:|r " .. label, cr, cg, cb)
+  tt.scR, tt.scWhy = r, nil
+  ns.AddWhy(tt, r, link)
   -- The post-hooks below run AFTER the tooltip has sized itself, so they must
   -- re-Show to fit the new line. The OnTooltipSetItem path must NOT (no flicker).
   if resize then tt:Show() end
@@ -3561,14 +3586,19 @@ do
   -- in full, a one-hander with +5.6 DPS over the off-hand read BIG (+8% overall) for a level-36
   -- dual-wielding warrior it makes about 2% stronger (dump, 9 Dec 2026). cap: the most 1% of a
   -- chance may cost (0 leaves the chances out; nil prices them in full, as the tests ask).
-  ns.ForeverItemScore = function(link, sd, equipLoc, s, offhand, cap)
+  -- parts, sign: a table that takes each stat's points (times sign), for the reckoning the
+  -- tooltip shows - the new item with +1, the one it replaces with -1.
+  ns.ForeverItemScore = function(link, sd, equipLoc, s, offhand, cap, parts, sign)
     local w = listWeights(sd)
     s = s or ns.ForeverItemStats(link)
     local score = 0
     for name, v in pairs(s) do
       local price, weight = ns.fvPrice(name, sd, w, link)
       if price and cap and ns.fvPct[name] then price = math.min(price, cap) end
-      if price then score = score + v * price * weight end
+      if price then
+        score = score + v * price * weight
+        if parts then parts[name] = (parts[name] or 0) + sign * v * price * weight end
+      end
     end
     -- weapon damage counts for the hands the spec fights with. A hybrid (Forever's Survival,
     -- played in melee with the bow beside it) counts both: the melee weapon in full, the bow
@@ -3592,7 +3622,12 @@ do
       -- what its "Chance on hit:" deals, as damage per second; it fires for its full damage in
       -- either hand
       local proc = (s.proc or 0) * ns.FV_PROCS_PER_MIN / 60
-      score = score + (dps * (offhand and 0.5 or 1) + proc) * per * ((hybrid and ranged) and 0.5 or 1)
+      local half = (hybrid and ranged) and 0.5 or 1
+      score = score + (dps * (offhand and 0.5 or 1) + proc) * per * half
+      if parts then
+        parts["Weapon damage"] = (parts["Weapon damage"] or 0) + sign * dps * (offhand and 0.5 or 1) * per * half
+        if proc > 0 then parts["Chance on hit"] = (parts["Chance on hit"] or 0) + sign * proc * per * half end
+      end
     end
     return score
   end
@@ -3695,7 +3730,7 @@ do
     -- hand (its DPS in full) or the off hand (half). Of two equal gains an empty slot wins:
     -- the new ring goes there and nothing is given up. "Empty" means no item at all - a staff
     -- that scores nothing for a caster is still worn.
-    local delta, empty
+    local delta, empty, best
     if combined then
       local eqScore = 0
       empty = true
@@ -3711,9 +3746,30 @@ do
         local eqLink = GetInventoryItemLink("player", slot)
         local sc = eqLink and ns.ForeverItemScore(eqLink, sd, nil, nil, slot == 17, cap) or 0   -- an empty slot scores 0
         local d = ns.ForeverItemScore(link, sd, equipLoc, st, slot == 17, cap) - sc
-        if not delta or d > delta or (d == delta and not eqLink) then delta, empty = d, not eqLink end
+        if not delta or d > delta or (d == delta and not eqLink) then delta, empty, best = d, not eqLink, slot end
       end
     end
+    -- The reckoning: what the gain is made of, stat by stat, and what it was measured against.
+    -- The same scoring once more, the new item added and the worn one taken away.
+    local parts, against = {}, {}
+    ns.ForeverItemScore(link, sd, equipLoc, st, (not combined) and best == 17, cap, parts, 1)
+    for _, slot in ipairs(combined and list or { best }) do
+      local eqLink = GetInventoryItemLink("player", slot)
+      if eqLink then
+        ns.ForeverItemScore(eqLink, sd, nil, nil, slot == 17, cap, parts, -1)
+        against[#against + 1] = GetItemInfo(eqLink) or (eqLink:match("%[(.-)%]")) or "item"
+      end
+    end
+    local why = { vs = #against > 0 and table.concat(against, " + ") or nil, rows = {} }
+    for stat, pts in pairs(parts) do
+      local pct = math.floor(pts / total * 1000 + (pts >= 0 and 0.5 or -0.5))
+      pct = (pct >= 0 and math.floor(pct) or math.ceil(pct)) / 10
+      if pct ~= 0 then why.rows[#why.rows + 1] = { stat, pct } end
+    end
+    table.sort(why.rows, function(a, b)
+      if math.abs(a[2]) ~= math.abs(b[2]) then return math.abs(a[2]) > math.abs(b[2]) end
+      return a[1] < b[1]
+    end)
     -- How much stronger the item makes the character: the gain as a share of everything the
     -- character has (ns.ForeverCharTotal), not of the item it replaces. Measured against the
     -- old item, a weak slot inflated everything: six armor over a pair of five-armor shoes
@@ -3721,7 +3777,7 @@ do
     -- Rounded to a tenth here, once: the tooltip line, the badge and their steps all read
     -- this one number, so a printed 5.0 can never land in a different step than another 5.0.
     local share = math.floor(delta / total * 1000 + 0.5) / 10
-    return { name = name, delta = delta, share = share, pct = (not empty) and share or nil }
+    return { name = name, delta = delta, share = share, pct = (not empty) and share or nil, why = why }
   end
 end
 
@@ -6788,7 +6844,18 @@ if ns.ERA then
   pcall(ev.RegisterEvent, ev, "SKILL_LINES_CHANGED")
   pcall(ev.RegisterEvent, ev, "UPDATE_SHAPESHIFT_FORM")   -- a feral druid's list follows bear form
 end
+-- Shift pressed over an item already on screen: the reckoning joins the tooltip that is up.
+if pcall(ev.RegisterEvent, ev, "MODIFIER_STATE_CHANGED") then
+  ns.OnModifier = function()
+    local tt = GameTooltip
+    if tt and tt:IsShown() and tt.scLink and tt.scR then ns.AddWhy(tt, tt.scR, tt.scLink, true) end
+  end
+end
 ev:SetScript("OnEvent", function(_, event, arg1)
+  if event == "MODIFIER_STATE_CHANGED" then
+    if ns.OnModifier then ns.OnModifier() end
+    return
+  end
   if FOREVER and event ~= "ADDON_LOADED" and event ~= "COMBAT_RATING_UPDATE" then ns.foreverTalents = nil end
   if event == "ADDON_LOADED" and arg1 == ADDON then
     ns.TakeOverOldName()
@@ -7109,6 +7176,12 @@ SlashCmdList["STATCAP"] = function(msg)
     StatCapDB.point, StatCapDB.x, StatCapDB.y = "CENTER", 0, 0
     if UI.frame then UI.frame:ClearAllPoints(); UI.frame:SetPoint("CENTER") end
     print("|cffffd100StatCap|r: position reset.")
+  elseif msg == "why" then
+    local nxt = { shift = "always", always = "off", off = "shift" }
+    StatCapDB.why = nxt[StatCapDB.why or "shift"]
+    if StatCapDB.why == "shift" then StatCapDB.why = nil end
+    print("|cffffd100StatCap|r: what an upgrade is made of shows "
+      .. (({ always = "on every upgrade", off = "never" })[StatCapDB.why or ""] or "while you hold Shift") .. ".")
   elseif msg == "tooltip" then
     StatCapDB.tooltip = not StatCapDB.tooltip
     print("|cffffd100StatCap|r: tooltip verdict " .. (StatCapDB.tooltip and "ON" or "OFF") .. ".")
