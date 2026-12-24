@@ -2515,14 +2515,15 @@ local function MakeButton(parent, onClick)
     bgFile = "Interface\\Buttons\\WHITE8x8",
     edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1,
   })
-  b:SetBackdropColor(0.18, 0.18, 0.22, 0.9)
-  b:SetBackdropBorderColor(0, 0, 0, 1)
-  local fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  -- gold on a dark gold ground: a label you can click is never grey (the panel's look, 24 Dec 2026)
+  b:SetBackdropColor(0.11, 0.09, 0.04, 0.95)
+  b:SetBackdropBorderColor(0.42, 0.35, 0.13, 1)
+  local fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   fs:SetPoint("CENTER")
   fs:SetWordWrap(false)
   b.text = fs
-  b:SetScript("OnEnter", function(self) self:SetBackdropColor(0.28, 0.28, 0.34, 1) end)
-  b:SetScript("OnLeave", function(self) self:SetBackdropColor(0.18, 0.18, 0.22, 0.9) end)
+  b:SetScript("OnEnter", function(self) self:SetBackdropColor(0.22, 0.18, 0.07, 1) end)
+  b:SetScript("OnLeave", function(self) self:SetBackdropColor(0.11, 0.09, 0.04, 0.95) end)
   b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   b:SetScript("OnClick", onClick)
   b.SetLabel = function(self, t)
@@ -2699,10 +2700,10 @@ local function MakeBar(parent)
   label:SetJustifyH("LEFT")
   label:SetWordWrap(false)
   local bar = CreateFrame("StatusBar", nil, c, "BackdropTemplate")
-  bar:SetPoint("TOPLEFT", 0, -13)
-  bar:SetPoint("TOPRIGHT", 0, -13)
-  bar:SetHeight(14)
-  bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+  bar:SetPoint("TOPLEFT", 0, -15)
+  bar:SetPoint("TOPRIGHT", 0, -15)
+  bar:SetHeight(9)
+  bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
   bar:SetMinMaxValues(0, 1)
   bar:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8",
     edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
@@ -3063,6 +3064,90 @@ local function RefreshNotes(spec)
   p:SetHeight(p.body:GetStringHeight() + 48)
 end
 
+-- THE PANEL'S LOOK (Adam's pick, 24 Dec 2026: sheet K8, option 1 "tidied"). The same sections and
+-- the same words as before, dressed in one place so all five clients' layouts get it: the logo
+-- by the title, gold labels on the buttons, NOW in a tinted box with a gold edge, a hairline
+-- rule after each heading, slimmer flat bars, and the stat list with its numbers in a straight
+-- column at the right on faintly striped rows. The layouts still write a row as one text
+-- ("3.  Strength  231"); the row itself parts the number from the name.
+UI.DressRow = function(f, t, i)
+  local val = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  val:SetJustifyH("RIGHT")
+  val:SetPoint("RIGHT", t, "RIGHT", -4, 0)
+  local bg
+  if i % 2 == 1 then
+    bg = f:CreateTexture(nil, "BACKGROUND")
+    bg:SetColorTexture(1, 1, 1, 0.045)
+    bg:SetPoint("TOPLEFT", t, "TOPLEFT", -4, 1)
+    bg:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", 4, -1)
+    bg:Hide()
+  end
+  val:Hide()
+  t.scVal, t.scBg = val, bg
+  local setText, show, hide = t.SetText, t.Show, t.Hide
+  t.SetText = function(self, text)
+    text = text or ""
+    self.scFull = text
+    local name, v = text:match("^(.-)  |cffffffff(.-)|r$")
+    if name then
+      setText(self, name)
+      val:SetText("|cffffffff" .. v .. "|r")
+    else
+      setText(self, text)
+      val:SetText("")
+    end
+  end
+  t.GetText = function(self) return self.scFull end     -- the whole row, as it was written
+  t.Show = function(self) show(self); val:Show(); if bg then bg:Show() end end
+  t.Hide = function(self) hide(self); val:Hide(); if bg then bg:Hide() end end
+end
+UI.DressNow = function(f, nowLine)
+  local box = f:CreateTexture(nil, "BACKGROUND")
+  box:SetColorTexture(0.42, 0.34, 0.08, 0.22)
+  box:SetPoint("TOPLEFT", nowLine, "TOPLEFT", -7, 5)
+  box:SetPoint("BOTTOMRIGHT", nowLine, "BOTTOMRIGHT", 7, -5)
+  local edge = f:CreateTexture(nil, "BORDER")
+  edge:SetColorTexture(1, 0.82, 0, 1)
+  edge:SetPoint("TOPLEFT", box, "TOPLEFT", 0, 0)
+  edge:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", 0, 0)
+  edge:SetWidth(2)
+  box:Hide(); edge:Hide()
+  UI.nowBox = box
+  -- the layouts ask the line for its height and step that far down: the box's five pixels
+  -- above and below are part of it (PlaceRow sets the line five lower)
+  local height, show, hide = nowLine.GetStringHeight, nowLine.Show, nowLine.Hide
+  nowLine.GetStringHeight = function(self) return (height(self) or 0) + 10 end
+  nowLine.Show = function(self) show(self); box:Show(); edge:Show() end
+  nowLine.Hide = function(self) hide(self); box:Hide(); edge:Hide() end
+end
+-- The hairline after a heading, from the end of its words to the panel's right edge. Not on a
+-- heading that wraps onto a second line.
+UI.Rule = function(key)
+  local f, h = UI.frame, UI[key]
+  if not (f and h) then return end
+  UI.rules = UI.rules or {}
+  local r = UI.rules[key]
+  if not r then
+    r = f:CreateTexture(nil, "ARTWORK")
+    r:SetColorTexture(0.42, 0.36, 0.16, 0.8)
+    r:SetHeight(1)
+    UI.rules[key] = r
+  end
+  local w = h:IsShown() and (h:GetStringWidth() or 0) or 0
+  local room = (f:GetWidth() or 268) - 2 * PAD - w - 8
+  if w > 0 and room > 16 and (h:GetStringHeight() or 0) < 18 then
+    r:ClearAllPoints()
+    r:SetPoint("LEFT", h, "LEFT", w + 8, -1)
+    r:SetWidth(room)
+    r:Show()
+  else
+    r:Hide()
+  end
+end
+UI.Dress = function()
+  UI.Rule("prioHeader"); UI.Rule("capHeader"); UI.Rule("compareHeader")
+end
+
 local function BuildUI()
   local f = CreateFrame("Frame", "StatCapFrame", UIParent, "BackdropTemplate")
   f:SetSize(268, 400)
@@ -3092,8 +3177,13 @@ local function BuildUI()
     StatCapDB.shown = false
   end)
 
+  local logo = f:CreateTexture(nil, "ARTWORK")
+  logo:SetSize(16, 16)
+  logo:SetPoint("TOPLEFT", PAD, -8)
+  logo:SetTexture("Interface\\AddOns\\StatCap\\Media\\logo")
+  UI.logo = logo
   local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  title:SetPoint("TOPLEFT", PAD, -10)
+  title:SetPoint("TOPLEFT", PAD + 21, -10)
   title:SetText("|cffffd100StatCap|r")
   UI.title = title
 
@@ -3157,6 +3247,7 @@ local function BuildUI()
   local nowLine = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   nowLine:SetWidth(268 - 2 * PAD); nowLine:SetJustifyH("LEFT")
   UI.nowLine = nowLine
+  if UI.DressNow then UI.DressNow(f, nowLine) end
 
   -- Priority
   local ph = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -3167,6 +3258,7 @@ local function BuildUI()
     local t = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     t:SetJustifyH("LEFT")
     UI.prio[i] = t
+    if UI.DressRow then UI.DressRow(f, t, i) end
   end
 
 
@@ -3199,6 +3291,7 @@ end
 ------------------------------------------------------------------------
 -- Layout helper
 local function PlaceRow(obj, y)
+  if obj == UI.nowLine and UI.nowBox then y = y - 5 end   -- its box reaches five above the words
   obj:ClearAllPoints()
   obj:SetPoint("TOPLEFT", UI.frame, "TOPLEFT", PAD, y)
   obj:SetPoint("TOPRIGHT", UI.frame, "TOPRIGHT", -PAD, y)
@@ -3263,6 +3356,7 @@ end
 UI.BagUpgrades = function(y)
   local f = UI.frame
   if not f then return y end
+  if UI.Dress then UI.Dress() end     -- every layout passes here last: the headings get their rules
   if not UI.bagHeader then
     UI.bagHeader = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     UI.bagHeader:SetJustifyH("LEFT")
@@ -3283,12 +3377,14 @@ UI.BagUpgrades = function(y)
   if #list == 0 then
     UI.bagHeader:Hide(); UI.bagMore:Hide()
     for _, row in ipairs(UI.bagRows) do hide(row) end
+    if UI.Rule then UI.Rule("bagHeader") end
     return y
   end
   local big, strong = ns.UpgradeSteps()
   y = y - 6
   UI.bagHeader:SetText("|cffffd100UPGRADES IN YOUR BAGS|r")
   PlaceRow(UI.bagHeader, y); UI.bagHeader:Show()
+  if UI.Rule then UI.Rule("bagHeader") end
   y = y - math.max(UI.bagHeader:GetStringHeight() + 4, 16)
   for i, row in ipairs(UI.bagRows) do
     local e = list[i]
@@ -3432,6 +3528,12 @@ UI.OwnControls = function(list, class, spec, sd, offset)
       if idx > 1 then b.up:Show() else b.up:Hide() end
       if idx < #list then b.down:Show() else b.down:Hide() end
     elseif b then b.up:Hide(); b.down:Hide() end
+    -- the row's number stands clear of its arrows
+    local v = UI.prio[i] and UI.prio[i].scVal
+    if v then
+      v:ClearAllPoints()
+      v:SetPoint("RIGHT", UI.prio[i], "RIGHT", (on and idx >= 1 and idx <= #list) and -38 or -4, 0)
+    end
   end
   if on and sd.ownOrder then      -- the heading says whose order it is, in place of the guide's name
     local t = (UI.prioHeader:GetText() or ""):gsub("%s*|cff888888%(.-%)|r%s*$", "")
