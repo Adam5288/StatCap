@@ -3335,6 +3335,60 @@ do
     for _, p in ipairs(LINES) do p[1] = (p[1]:gsub("%(%%d%+%)", "(%%d+[%%.,]?%%d*)")) end
     local eq = rawget(_G, "ITEM_SPELL_TRIGGER_ONEQUIP")
     ns.fvEquip = type(eq) == "string" and ns.lower(eq) or nil
+    local onhit = rawget(_G, "ITEM_SPELL_TRIGGER_ONPROC")   -- "Chance on hit:"
+    ns.fvProc = type(onhit) == "string" and ns.lower(onhit) or nil
+  end
+
+  -- What a weapon's "Chance on hit:" line deals each time it fires, read off the line itself:
+  -- Forever changed these weapons (Diabolic Skiver says 173 to 196 there, 160 to 180 on Classic
+  -- Era), so the tooltip is the one source that is right on both. Only damage counts - a stun,
+  -- a slow or a buff reads as nothing. A range ("173 to 196") reads in every language by the
+  -- word between its two numbers; a single number of damage, at once or over time, reads in
+  -- English. Not counted: what a line adds on a condition ("50% increased damage to targets
+  -- below 25% health").
+  ns.FV_RANGE = { " to ", " bis ", " à ", " a ", " до ", "~", "到", "至", " %- ", "%-" }
+  ns.fvProcDamage = function(t)
+    t = t:gsub("health", "")
+    if t:find("heal", 1, true) or t:find("absorb", 1, true) then return 0 end
+    local sum = 0
+    for _, c in ipairs(ns.FV_RANGE) do
+      t = t:gsub("(%d+)" .. c .. "(%d+)", function(a, b)
+        a, b = tonumber(a), tonumber(b)
+        if b >= a and b <= a * 3 then sum = sum + (a + b) / 2; return "\1" end
+      end)
+    end
+    t = t:gsub("%d+%%", "")
+    t = t:gsub("(%d+) %a* ?damage every (%d+) sec%a*%.? for (%d+) sec", function(n, every, dur)
+      n, every, dur = tonumber(n), tonumber(every), tonumber(dur)
+      if every > 0 then sum = sum + n * math.floor(dur / every); return "\1" end
+    end)
+    for n in t:gmatch("(%d+) %a* ?damage") do sum = sum + tonumber(n) end
+    for n in t:gmatch("steals (%d+) life") do sum = sum + tonumber(n) end
+    return sum
+  end
+  -- A weapon fires such a line about once a minute whatever its speed: the game gives a weapon
+  -- with no rate of its own a chance per hit that grows with its speed (all but 16 of the 373
+  -- such weapons in Classic Era's data carry no rate of their own).
+  ns.FV_PROCS_PER_MIN = 1
+
+  -- Weapon speed. A strike that hits for the weapon's damage (Mortal Strike, Whirlwind, Sinister
+  -- Strike, Stormstrike, Aimed Shot, a Seal of Command swing) hits harder with a slower weapon
+  -- of the same DPS, while the white swings even out. So a weapon is worth its DPS times
+  -- (60 + n x speed) / (60 + n x usual speed), n being how many such strikes the spec lands in a
+  -- minute beside its white swings, and the usual speed the one the game itself normalizes
+  -- that kind of weapon to. n is an estimate from each strike's cooldown and what the rage,
+  -- energy or mana of a fight allows; a tank, a caster and a cat have none.
+  ns.FV_STRIKES = {
+    ["WARRIOR/Arms"] = 12, ["WARRIOR/Fury"] = 5, ["PALADIN/Retribution"] = 5,
+    ["ROGUE/Assassination"] = 10, ["ROGUE/Combat"] = 12, ["ROGUE/Subtlety"] = 9,
+    ["SHAMAN/Enhancement"] = 5,
+    ["HUNTER/Beast Mastery"] = 6, ["HUNTER/Marksmanship"] = 10, ["HUNTER/Survival"] = 8,
+  }
+  ns.fvUsualSpeed = function(link, loc, ranged)
+    if ranged then return 2.8 end
+    if loc == "INVTYPE_2HWEAPON" then return 3.3 end
+    local _, _, _, _, _, classID, sub = GetItemInfoInstant(link)
+    return (classID == 2 and sub == 15) and 1.7 or 2.4      -- a dagger, any other one-hander
   end
   -- The stats an item is counted for: the ones the tables above read off it. A row of a
   -- stat list that is not among them keeps its place in the order, and the notes name it.
@@ -3349,7 +3403,7 @@ do
     else ns.fvCounted[p[2]] = true end
   end
 
-  -- Everything one item gives: { [stat name] = amount, dps = n }
+  -- Everything one item gives: { [stat name] = amount, dps = n, speed = n, proc = damage }
   ns.ForeverItemStats = function(link)
     local out = {}
     local stats = safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
@@ -3372,8 +3426,23 @@ do
       for i = 2, scanTip:NumLines() do
         local fs = _G["StatCapScanTipTextLeft" .. i]
         local text = fs and fs:GetText()
+        -- the weapon's speed stands on the right of its damage line ("Speed 3.60", "Tempo 3,60")
+        local rf = not out.speed and _G["StatCapScanTipTextRight" .. i]
+        local rt = rf and (not rf.IsShown or rf:IsShown()) and rf:GetText()
+        if type(rt) == "string" and not isSecretValue(rt) then
+          local sp = rt:match("(%d+[%.,]%d%d)%s*$")
+          sp = sp and tonumber((sp:gsub(",", ".")))
+          if sp and sp >= 0.5 and sp <= 6 then out.speed = sp end
+        end
         if type(text) == "string" and not isSecretValue(text) then
           local low = ns.lower(text)
+          local pr = ns.fvProc
+          local hit = (pr and pr ~= "" and low:sub(1, #pr) == pr and low:sub(#pr + 1))
+            or low:match("^chance on hit:(.*)")
+          if hit then
+            local d = ns.fvProcDamage(hit)
+            if d > 0 then out.proc = (out.proc or 0) + d end
+          end
           -- The client's own lines are anchored at the start of the effect, after "Equip:"
           -- (Korean and Chinese put a qualifier first: "한손 검의 무기 막기 확률이" is parry with
           -- one-handed swords only). The English lines read anywhere, as before.
@@ -3467,7 +3536,10 @@ do
   end
   -- the school a spec casts rides on its list (ns.ForeverSpec copies it onto Forever's own)
   for class, cd in pairs((D.era and D.era.classes) or {}) do
-    for spec, sd in pairs(cd.specs or {}) do sd.school = ns.fvSchools[class .. "/" .. spec] end
+    for spec, sd in pairs(cd.specs or {}) do
+      sd.school = ns.fvSchools[class .. "/" .. spec]
+      sd.strikes = ns.FV_STRIKES[class .. "/" .. spec]
+    end
   end
 
   local function listWeights(sd)
@@ -3512,7 +3584,15 @@ do
       -- and every armor piece read small beside it (calib.py, 19 Dec 2026). Mists does the same.
       local per = (ns.ERA and ranged and not hybrid) and DPS_BUDGET_ERA_RANGED or DPS_BUDGET
       per = per * math.max(w.Strength or 0.1, w.Agility or 0.1)
-      score = score + s.dps * per * (offhand and 0.5 or 1) * ((hybrid and ranged) and 0.5 or 1)
+      -- its speed, for the hand the spec's strikes are made with (never the off hand)
+      local dps, n = s.dps, sd.strikes
+      if n and s.speed and not offhand then
+        dps = dps * (60 + n * s.speed) / (60 + n * ns.fvUsualSpeed(link, loc, ranged))
+      end
+      -- what its "Chance on hit:" deals, as damage per second; it fires for its full damage in
+      -- either hand
+      local proc = (s.proc or 0) * ns.FV_PROCS_PER_MIN / 60
+      score = score + (dps * (offhand and 0.5 or 1) + proc) * per * ((hybrid and ranged) and 0.5 or 1)
     end
     return score
   end
