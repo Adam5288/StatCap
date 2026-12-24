@@ -3827,8 +3827,10 @@ do
     end
     local why = { vs = #against > 0 and table.concat(against, " + ") or nil, rows = {} }
     for stat, pts in pairs(parts) do
-      local pct = math.floor(pts / total * 1000 + (pts >= 0 and 0.5 or -0.5))
-      pct = (pct >= 0 and math.floor(pct) or math.ceil(pct)) / 10
+      -- to the nearest tenth, a loss as a gain: floor(x - 0.5) took every loss a tenth too far
+      -- (-0.23% read -0.3%, and -0.01% got a row saying -0.1%)
+      local pct = pts / total * 1000
+      pct = (pct >= 0 and math.floor(pct + 0.5) or math.ceil(pct - 0.5)) / 10
       if pct ~= 0 then why.rows[#why.rows + 1] = { stat, pct } end
     end
     table.sort(why.rows, function(a, b)
