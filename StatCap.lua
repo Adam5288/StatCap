@@ -61,9 +61,41 @@ local ceil = math.ceil
 -- Call an API safely: returns nil if the function is missing or errors
 local function safe(fn, ...)
   if type(fn) ~= "function" then return nil end
-  local r = { pcall(fn, ...) }
-  if r[1] then return r[2], r[3], r[4], r[5] end
+  return ns.okTail(pcall(fn, ...))
+end
+-- (the first four results; through a helper and not a table, because safe runs hundreds of
+-- times for one tooltip and every table is garbage for the collector)
+ns.okTail = function(ok, a, b, c, d)
+  if ok then return a, b, c, d end
   return nil
+end
+
+-- What an item's own lines and numbers say stays the same for as long as its link does (the
+-- link carries the enchant, the gems and the suffix), so an item is read once and remembered.
+-- Without this the character's whole gear was read again for every tooltip and every bag slot:
+-- about 35 tooltip scans per tooltip on TBC and 169 stat reads on Mists (measured in the stand-in
+-- game, 24 Dec 2026). Only a reading that found something is kept - an item the client has not
+-- loaded yet reads empty and is asked again. ns.Forget empties the store when what a tooltip
+-- says can change with the reader (a new level, a talent, a new world) and when it grows large.
+ns.seen = { stats = {}, dps = {}, mists = {}, item = {} }
+ns.seenN = 0
+ns.Forget = function()
+  for _, t in pairs(ns.seen) do wipe(t) end
+  ns.seenN = 0
+end
+ns.Remember = function(t, link, v)
+  if ns.seenN >= 3000 then ns.Forget() end
+  ns.seenN = ns.seenN + 1
+  t[link] = v
+  return v
+end
+-- The game's own stat table for an item (GetItemStats), read once per link.
+ns.itemStats = function(link)
+  local t = ns.seen.item[link]
+  if t then return t end
+  t = safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
+  if type(t) == "table" and next(t) ~= nil then ns.Remember(ns.seen.item, link, t) end
+  return t
 end
 
 -- string.lower only knows A-Z. Tooltip words and the game's own wordings meet in lower
@@ -718,7 +750,15 @@ do
   DPS_PATTERNS[#DPS_PATTERNS + 1] = "([%d%.]+) damage per second"
 end
 
-local function getWeaponDPS(link)
+local function getWeaponDPS(link, again)
+  if not again and ns.seen and link then
+    local v = ns.seen.dps[link]
+    if v == nil then
+      v = getWeaponDPS(link, true)
+      if v ~= nil then ns.Remember(ns.seen.dps, link, v) end
+    end
+    return v
+  end
   scanTip:SetOwner(UIParent, "ANCHOR_NONE")
   scanTip:ClearLines()
   if not pcall(scanTip.SetHyperlink, scanTip, link) then return nil end
@@ -1231,8 +1271,14 @@ end
 -- last resort for an item the tooltip had nothing for. Making it primary would
 -- have quietly under-scored most raid gear on every client, English included.
 local function statTable(link)
-  local t = statTableFromTooltip(link)
-  if next(t) ~= nil then return t end
+  local seen = ns.seen and ns.seen.stats
+  local t = seen and link and seen[link]
+  if t then return t end
+  t = statTableFromTooltip(link)
+  if next(t) ~= nil then
+    if seen and link then ns.Remember(seen, link, t) end
+    return t
+  end
   return (statTableFromStats(link))
 end
 
@@ -1451,7 +1497,7 @@ end
 -- tooltip shows - the new item with +1, the one it replaces with -1.
 local function retailItemScore(link, sd, parts, sign)
   local score, prim = 0, 0
-  local stats = safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
+  local stats = ns.itemStats and ns.itemStats(link) or safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
   if type(stats) == "table" then
     if sd.primary == "Strength" then prim = stats.ITEM_MOD_STRENGTH_SHORT
     elseif sd.primary == "Agility" then prim = stats.ITEM_MOD_AGILITY_SHORT
@@ -1564,7 +1610,7 @@ function Whole.retailDps(link, sd)
   if not link or (sd.primary ~= "Strength" and sd.primary ~= "Agility") then return nil end
   local loc = select(4, GetItemInfoInstant(link))
   if not (MELEE_WEAPONS[loc] or RANGED_WEAPONS[loc]) then return nil end
-  local stats = safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
+  local stats = ns.itemStats and ns.itemStats(link) or safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
   local dps = type(stats) == "table" and stats.ITEM_MOD_DAMAGE_PER_SECOND_SHORT
   if issecretvalue and issecretvalue(dps) then dps = nil end
   return tonumber(dps) or getWeaponDPS(link)
@@ -2177,13 +2223,31 @@ ns.AddWhy = function(tt, r, link, resize)
   if resize then tt:Show() end
 end
 
+-- The panel follows the item under the mouse (TBC names it on its compare line), and a hover is also
+-- when a number that no event announces gets read again. Neither is done on the tooltip's own time:
+-- the refresh is the debounced one, asked for when the item under the mouse is a new one - at once
+-- with the panel open, and with it closed at most every five seconds. (Until 1.3.3 every call of the
+-- hook redrew the whole panel, open or closed, and the game calls the hook again and again while a
+-- tooltip is up: 10 ms and half a megabyte of garbage per call on TBC, measured in the stand-in game.)
+ns.HoverRefresh = function()
+  if not ns.ScheduleRefresh then return end
+  local now = type(GetTime) == "function" and GetTime() or 0
+  if (UI.frame and UI.frame:IsShown()) or now - (ns.refreshedAt or 0) > 5 then
+    ns.refreshedAt = now
+    ns.ScheduleRefresh()
+  end
+end
+
 local function AddVerdict(tt, link, resize)
   if not link then RestoreHintFonts(); return end
+  if tt.scLink == link then return end   -- our line is on this tooltip already: nothing new to reckon
   local r = evalItem(link)
   UI.hover = r
-  if Refresh then Refresh() end
+  if UI.hoverLink ~= link then
+    UI.hoverLink = link
+    if ns.HoverRefresh then ns.HoverRefresh() end
+  end
   if not r then RestoreHintFonts(); return end
-  if tt.scLink == link then return end   -- already added our line for this item on this tooltip
   tt.scLink = link
   -- The socket hint answers a different question than the verdict does, so it
   -- keeps its own switch and still appears with the verdict line turned off -
@@ -5071,8 +5135,10 @@ Whole.MISTS_PRIMARY = { "Strength", "Agility", "Stamina", "Intellect", "Spirit" 
 
 -- Everything one item gives: { [stat name] = amount, dps = n }
 function Whole.mistsStats(link)
+  local seen = ns.seen and ns.seen.mists
+  if seen and link and seen[link] then return seen[link] end
   local out = {}
-  local stats = safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
+  local stats = ns.itemStats and ns.itemStats(link) or safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
   if type(stats) == "table" then
     for key, v in pairs(stats) do
       v = tonumber(desecret(v))
@@ -5085,6 +5151,7 @@ function Whole.mistsStats(link)
   -- what its lines give for a while (a "Use:", a proc with its chance and cooldown on the line):
   -- kept apart from the item's own stats, which the character's base stats are worked out from
   out.awhile = ns.whileOf and ns.whileOf(link) or nil
+  if seen and link and type(stats) == "table" and next(stats) ~= nil then ns.Remember(seen, link, out) end
   return out
 end
 
@@ -6279,6 +6346,7 @@ local function ScheduleRefresh()
     C_Timer.After(0.15, function() pending = false; Refresh() end)
   else pending = false; Refresh() end
 end
+ns.ScheduleRefresh = ScheduleRefresh
 
 ------------------------------------------------------------------------
 -- Minimap button (toggle the window without typing /stc)
@@ -7693,6 +7761,12 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     return
   end
   ns.bagListDirty = true     -- a bag, the gear or the character changed: the list of upgrades is read again
+  -- a new level, a talent, a spec or a new world can change what an item's tooltip says to this
+  -- character; a rating, a gear swap, a bag or a skill point cannot (the link is the same item)
+  if event ~= "COMBAT_RATING_UPDATE" and event ~= "PLAYER_EQUIPMENT_CHANGED" and event ~= "BAG_UPDATE_DELAYED"
+     and event ~= "SKILL_LINES_CHANGED" and event ~= "UPDATE_SHAPESHIFT_FORM" and ns.Forget then
+    ns.Forget()
+  end
   if FOREVER and event ~= "ADDON_LOADED" and event ~= "COMBAT_RATING_UPDATE" then ns.foreverTalents = nil end
   if event == "ADDON_LOADED" and arg1 == ADDON then
     ns.TakeOverOldName()
