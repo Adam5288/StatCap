@@ -516,7 +516,7 @@ end
 -- UI
 ------------------------------------------------------------------------
 local UI = {}
-local PRIO_MAX, BAR_MAX = 8, 6   -- classic needs 4 (def + uncrush + hit + exp); Forever up to 6 (2 hit + 3 weapons + defense)
+local PRIO_MAX, BAR_MAX = 9, 6   -- nine stats on Mists (Protection Warrior, Blood DK); classic needs 4 (def + uncrush + hit + exp); Forever up to 6 (2 hit + 3 weapons + defense)
 local PAD = 12
 
 ------------------------------------------------------------------------
