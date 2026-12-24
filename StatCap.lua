@@ -2400,6 +2400,7 @@ ns.HoverRefresh = function()
   local now = type(GetTime) == "function" and GetTime() or 0
   if (UI.frame and UI.frame:IsShown()) or now - (ns.refreshedAt or 0) > 5 then
     ns.refreshedAt = now
+    ns.bagListDirty = true     -- the badges are judged again by this refresh; the list goes with them
     ns.ScheduleRefresh()
   end
 end
@@ -3233,6 +3234,7 @@ ns.BagUpgradeList = function()
   local getLink = (C_Container and C_Container.GetContainerItemLink) or rawget(_G, "GetContainerItemLink")
   local getSlots = (C_Container and C_Container.GetContainerNumSlots) or rawget(_G, "GetContainerNumSlots")
   local list, seen = { key = key }, {}
+  wipe(ns.bagR)      -- holds the readings of what lies in the bags now, and nothing older
   if type(getLink) == "function" and type(getSlots) == "function" then
     for bag = 0, 4 do
       for slot = 1, tonumber(safe(getSlots, bag)) or 0 do
@@ -3351,7 +3353,10 @@ ns.OwnOrder = function(sd, class, spec)
   local base = sd.stats
   if type(base) == "table" and type(base[1]) == "string" then
     local has, kept, taken = {}, {}, {}
-    for _, name in ipairs(base) do has[name] = true end
+    for _, name in ipairs(base) do
+      if has[name] then return sd end   -- a list that names a stat twice is left as the guide has it
+      has[name] = true
+    end
     for _, name in ipairs(own) do
       if has[name] and not taken[name] then taken[name] = true; kept[#kept + 1] = name end
     end
@@ -3372,6 +3377,7 @@ ns.OwnOrder = function(sd, class, spec)
   return px
 end
 ns.OwnChanged = function()
+  UI.hoverLink = nil
   ns.bagListDirty, ns.fvTotal = true, nil
   curCtx.wholeMists, curCtx.wholeRetail, curCtx.retailSd = nil, nil, nil
   wipe(bagCache)
@@ -6619,6 +6625,7 @@ local ApplyGlowBadge
 -- alternative was a special case per setting, and the ones without a special
 -- case are exactly the ones that look broken.
 local function RefreshBadges()
+  UI.hoverLink = nil         -- a setting changed (every badge switch ends here)
   local master = not StatCapDB or StatCapDB.bagBadge
   for _, h in ipairs(badgeHolders) do
     local pct = (master and h.scLink and BadgeSurfaceOn(h.scSurface))
@@ -7993,6 +8000,12 @@ end
 ev:SetScript("OnEvent", function(_, event, arg1)
   if event == "MODIFIER_STATE_CHANGED" then
     if ns.OnModifier then ns.OnModifier() end
+    return
+  end
+  UI.hoverLink = nil         -- the item under the mouse is judged anew after any change
+  if event == "PLAYER_REGEN_ENABLED" then     -- a fight is over: the bag list may be read again, nothing more
+    ns.bagListDirty = true
+    if UI.frame then ScheduleRefresh() end
     return
   end
   ns.bagListDirty = true     -- a bag, the gear or the character changed: the list of upgrades is read again
