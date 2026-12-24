@@ -3523,6 +3523,8 @@ do
     local tl = D.era and D.era.TIP_LINES and D.era.TIP_LINES[(rawget(_G, "GetLocale") and GetLocale()) or ""]
     for i, p in ipairs(tl and tl.lines or {}) do table.insert(LINES, i, p) end
     for i, p in ipairs(tl and tl.fallback or {}) do table.insert(FALLBACK, i, p) end
+    -- the client language's words for a proc's damage and its weapon-skill lines (same generator)
+    ns.fvProcWords, ns.fvSkillLines = tl and tl.proc, tl and tl.skills
     -- A chance may be written with a decimal: Forever says "by 1.0%" where Classic Era says
     -- "by 1%" (seen 19 Dec 2026 - the whole-number pattern read nothing, and a chest with 1%
     -- hit scored as if it had none). Every line reads both, with a point or a comma.
@@ -3538,7 +3540,8 @@ do
   -- Era), so the tooltip is the one source that is right on both. Only damage counts - a stun,
   -- a slow or a buff reads as nothing. A range ("173 to 196") reads in every language by the
   -- word between its two numbers; a single number of damage, at once or over time, reads in
-  -- English. A line that hits harder below a share of the target's health ("50% increased damage
+  -- English and, since 24 Dec 2026, in the client's own language (ns.fvProcWords below).
+  -- A line that hits harder below a share of the target's health ("50% increased damage
   -- to targets below 25% health", Forever's wording) counts that: the target is taken to lose
   -- its health evenly, so it is below 25% for a quarter of the fight - an estimate.
   ns.FV_RANGE = { " to ", " bis ", " à ", " a ", " до ", "~", "到", "至", " %- ", "%-" }
@@ -3561,6 +3564,44 @@ do
     end)
     for n in t:gmatch("(%d+) %a* ?damage") do sum = sum + tonumber(n) end
     for n in t:gmatch("steals (%d+) life") do sum = sum + tonumber(n) end
+    -- The client's own language (ns.fvProcWords, from Blizzard's spell texts: Tools/gen_locale_data.py):
+    -- a number in one of the language's wordings for damage; with its word for "every N sec" on
+    -- the line, the one number left over is how long it lasts, and the damage counts once a
+    -- tick; a line that steals life. The English steps above read nothing in such a text.
+    local pw = ns.fvProcWords
+    for _, word in ipairs(pw and pw.never or {}) do      -- a heal or a shield, as in English above
+      if t:find(word, 1, true) then return sum * more end
+    end
+    if pw then
+      local every
+      for _, p in ipairs(pw.every or {}) do
+        every = tonumber(t:match(p))
+        if every then break end
+      end
+      -- the exact wordings the language's spell texts put between a number and its damage
+      -- ("7 punkt(e) naturschaden", "7 points de dégâts"): a multiplier ("7-mal mehr schaden") or
+      -- a bonus ("um 7 erhöht") is no such wording
+      local amounts = {}
+      for _, pat in ipairs(pw.damage or {}) do
+        t = t:gsub(pat, function(n) amounts[#amounts + 1] = tonumber(n); return "\2" end)
+      end
+      local ticks = 1
+      if every and every > 0 and #amounts == 1 then
+        local others, seenA, seenE = {}, false, false
+        seenA = true                                  -- the amount is already taken out of the text
+        for n in t:gmatch("%d+") do
+          n = tonumber(n)
+          if n == every and not seenE then seenE = true
+          else others[#others + 1] = n end
+        end
+        if #others == 1 and math.floor(others[1] / every) >= 1 then ticks = math.floor(others[1] / every) end
+      end
+      for _, n in ipairs(amounts) do sum = sum + n * ticks end
+      for _, p in ipairs(pw.steal or {}) do
+        local n = tonumber(t:match(p))
+        if n then sum = sum + n; break end
+      end
+    end
     return sum * more
   end
   -- A weapon fires such a line about once a minute whatever its speed: the game gives a weapon
@@ -3696,7 +3737,12 @@ do
               break
             end
           end
-          for _, sk in ipairs(ns.fvSkills) do
+          local skilled
+          for _, sk in ipairs(ns.fvSkillLines or {}) do      -- the client's own language first
+            local n = tonumber(low:match(sk[1]))
+            if n then out["Weapon Skill " .. sk[2]] = (out["Weapon Skill " .. sk[2]] or 0) + n; skilled = true; break end
+          end
+          for _, sk in ipairs(skilled and {} or ns.fvSkills) do
             local n = tonumber(low:match("increased " .. sk[1] .. " %+(%d+)"))
             if n then out["Weapon Skill " .. sk[2]] = (out["Weapon Skill " .. sk[2]] or 0) + n; break end
           end

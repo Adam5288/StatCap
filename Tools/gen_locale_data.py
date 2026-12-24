@@ -732,6 +732,127 @@ def enchant_lines(gs, enchants):
 
 
 # ------------------------------------------------------------------------------------------
+# ------------------------------------------------------------------------------------------
+# "Chance on hit:" damage and weapon-skill lines per language (24 Dec 2026)
+# ------------------------------------------------------------------------------------------
+UNREAD = "C:/Users/Adamr/CoachProbe/unread_cache"          # ItemEffect.csv per product (CoachProbe/unread_lines.py)
+PROC_RAW = "C:/Users/Adamr/CoachProbe/locale_strings/raw-2026-12-19"
+# the engine's weapon skills (ns.fvSkills): the English name -> the weapon subclass
+SKILLS = {"two-handed swords": 8, "two-handed axes": 1, "two-handed maces": 5, "swords": 7, "axes": 0, "maces": 4,
+          "daggers": 15, "fist weapons": 13, "polearms": 6, "staves": 10, "bows": 2, "guns": 3, "crossbows": 18}
+# each language's word for damage, as its spell texts write it after the number ("7 Punkt(e) Naturschaden",
+# "7 points de dégâts", "7 p. de daño", "7 ед. урона", "7의 자연 피해", "7点自然伤害", "7 de dano")
+DAMAGE_WORDS = {"deDE": ["schaden"], "frFR": ["dégâts"], "esES": ["daño"], "esMX": ["daño"], "ruRU": ["урона"],
+                "koKR": ["피해"], "zhCN": ["伤害"], "zhTW": ["傷害"], "ptBR": ["dano"]}
+# its words for a heal and for damage taken up by a shield: such a line is no damage (English: "heal", "absorb")
+NEVER_WORDS = {"deDE": ["heil", "absorbier"], "frFR": ["soign", "rend ", "absorb"], "esES": ["sana", "cura", "absorbe"],
+               "esMX": ["sana", "cura", "absorbe"], "ruRU": ["исцел", "восстанавл", "поглощ"], "koKR": ["치유", "회복", "피해를 흡수"],
+               "zhCN": ["治疗", "恢复", "吸收"], "zhTW": ["治療", "恢復", "吸收"], "ptBR": ["cura", "absorve"]}
+PLURAL = re.compile(r"\$l[^:;]*:([^;]*);")            # "$lpoint:points;" -> the plural, as a tooltip mostly writes it
+EN_DOT = re.compile(r"\$s1 \w* ?damage every \$t1 sec")
+EN_ONE = re.compile(r"\$s1 \w* ?damage")
+EN_STEAL = re.compile(r"steals \$s1 life")
+EN_SKILL = re.compile(r"^increased ([a-z -]+) \+\$s1\.?$")
+
+
+def harvest_procs(raw=PROC_RAW):
+    """procs_<product>.json: the chance-on-hit spell texts (ItemEffect, TriggerType 2) and the weapon-skill spell
+    texts of each product, in each language"""
+    f = lambda prod, loc: os.path.join(raw, "%s_Spell_%s" % (prod, loc), "t.csv")
+    for prod in ("wow_classic_era", "wowf"):
+        descs = {loc: read_csv(f(prod, loc), "ID", "Description_lang") for loc in ALL}
+        with io.open(os.path.join(UNREAD, "%s_ItemEffect.csv" % prod), encoding="utf-8", newline="") as fh:
+            ids = {r["SpellID"] for r in csv.DictReader(fh) if r.get("TriggerType") == "2"}
+        skills = {i for i, d in descs["enUS"].items() if EN_SKILL.match(d.lower()) and EN_SKILL.match(d.lower()).group(1) in SKILLS}
+        out = {"procs": {loc: {i: descs[loc].get(i, "") for i in sorted(ids) if descs["enUS"].get(i)} for loc in ALL},
+               "skills": {loc: {i: descs[loc].get(i, "") for i in sorted(skills)} for loc in ALL}}
+        json.dump(out, io.open(os.path.join(SRC, "procs_%s.json" % prod), "w", encoding="utf-8"),
+                  ensure_ascii=False, indent=0, sort_keys=True)
+
+
+def render_proc(desc, unit):
+    """a proc's text as a tooltip writes it, with numbers that tell its parts apart: 40 damage, every 3, for 30"""
+    d = PLURAL.sub(r"\1", desc)
+    d = re.sub(r"\$[sSmMoO]1(?![0-9])", "40", d)
+    d = re.sub(r"\$[sSmMoO]2(?![0-9])", "52", d)
+    d = re.sub(r"\$[tT]1(?![0-9])", "3", d)
+    d = re.sub(r"\$[dD](?![0-9a-zA-Z])", "30 " + unit, d)
+    return TOKEN.sub("8", d)
+
+
+def proc_tables(sets):
+    """{locale: {damage = [...], every = [...], steal = [...], skills = [(pattern, subclass)]}} from the saved texts"""
+    out = {}
+    for loc in LOCALES:
+        every, steal, skills, damage = set(), set(), {}, set()
+        for data in sets:
+            for i, en in data["procs"]["enUS"].items():
+                d = PLURAL.sub(r"\1", data["procs"][loc].get(i) or "")
+                low_en = en.lower()
+                if EN_DOT.search(low_en):
+                    m = re.search(r"([^\s$\d.,，。、]{0,8}\s*)\$[tT]1(\s*[^\s\d$.,，。、]{0,10})", d)
+                    if m and (m.group(1).strip() or m.group(2).strip()):
+                        every.add(lua_escape(lower(m.group(1))) + "(%d+)" + lua_escape(lower(m.group(2))))
+                # the wording between the damage's number and the language's word for damage, as this text has it
+                m_en = re.search(r"\$([sSmMoO]\d) (?:\w+ )?damage", en)
+                if m_en:
+                    for word in DAMAGE_WORDS[loc]:
+                        m = re.search(r"\$%s([^$\d,，。、;]{0,24}?)%s" % (m_en.group(1).lower(), re.escape(word)), lower(d))
+                        if m:
+                            # a school written into the word itself ("naturschaden", "arkanschaden") is any school:
+                            # the texts do not show every school with every unit ("punkt(e)", "punkt(en)")
+                            gap = re.sub(r"[a-z]+$", "\x00", m.group(1))
+                            damage.add("(%d+)" + lua_escape(gap).replace("\x00", "%a*") + lua_escape(word))
+                            break
+                if EN_STEAL.search(low_en):
+                    m = re.search(r"([^\s$\d.,，。、]{0,8}\s*)\$[sS]1(\s*[^$\d,，。、]{0,16})", d)
+                    if m and m.group(2).strip():
+                        steal.add(lua_escape(lower(m.group(1))) + "(%d+)" + lua_escape(lower(m.group(2).rstrip())))
+            for i, en in data["skills"]["enUS"].items():
+                d = data["skills"][loc].get(i) or ""
+                pat = spell_pattern(d)
+                if pat:
+                    skills[pat] = SKILLS[EN_SKILL.match(en.lower()).group(1)]
+        out[loc] = {"damage": sorted(damage, key=lambda p: (-len(p), p)), "never": list(NEVER_WORDS[loc]), "every": sorted(every, key=lambda p: (-len(p), p)),
+                    "steal": sorted(steal, key=lambda p: (-len(p), p)),
+                    "skills": sorted(skills.items(), key=lambda kv: (-len(kv[0]), kv[0]))}
+    return out
+
+
+def check_proc_tables(sets, tables):
+    """The English reader is the judge: the engine's own ns.fvProcDamage (cut out of StatCap.lua) reads every
+    chance-on-hit text in English and in each language, and the sums must agree. -> (texts read, [disagreements])"""
+    src = io.open(os.path.join(HERE, "StatCap.lua"), encoding="utf-8").read().replace("\r\n", "\n")
+    code = src[src.index("  ns.FV_RANGE = {"):src.index("  -- A weapon fires such a line about once a minute")]
+    L = lua51.LuaRuntime(unpack_returned_tuples=True)
+    L.execute("ns = {}")
+    L.execute(code)
+    g = L.globals()
+    read, bad = 0, []
+    for name, data in sets:
+        en = data["procs"]["enUS"]
+        for loc in LOCALES:
+            t = tables[loc]
+            words = L.table_from({"damage": L.table_from(t["damage"]), "every": L.table_from(t["every"]),
+                                  "steal": L.table_from(t["steal"]), "never": L.table_from(t["never"])})
+            for i, d in en.items():
+                if "$s1 to $s2" in d.lower() or re.search(r"\$s1 \w+ \$s2", d.lower()):
+                    continue                                   # a range: read in every language by its middle word
+                if "increased damage to targets below" in d.lower():
+                    continue                                   # the condition is read in English only
+                g.ns.fvProcWords = None
+                want = g.ns.fvProcDamage(lower(render_proc(d, "sec")))
+                ld = data["procs"][loc].get(i) or ""
+                if not ld or ld == d:
+                    continue                                   # no text of its own in this language
+                g.ns.fvProcWords = words
+                got = g.ns.fvProcDamage(lower(render_proc(ld, "u")))
+                read += 1
+                if abs(want - got) > 1e-9:
+                    bad.append((name, loc, i, want, got, d, ld))
+    return read, bad
+
+
 def put_block(path, block):
     s = io.open(path, encoding="utf-8", newline="").read()
     nl = "\r\n" if "\r\n" in s else "\n"
@@ -750,6 +871,9 @@ def main():
         harvest(sys.argv[2])
     if len(sys.argv) > 2 and sys.argv[1] == "--spells":
         harvest_spells(sys.argv[2])
+        harvest_procs(sys.argv[2])
+    if len(sys.argv) > 1 and sys.argv[1] == "--procs":
+        harvest_procs(sys.argv[2] if len(sys.argv) > 2 else PROC_RAW)
     load = lambda n: json.load(io.open(os.path.join(SRC, n), encoding="utf-8"))
     gs = load("globalstrings_wow_anniversary.json")
     enchants = load("enchants_wow_anniversary.json")
@@ -783,11 +907,21 @@ def main():
     fv = load("spells_wowf.json")
     lines = tip_lines([era, fv])
     bad = check_tip_lines(era, lines, "era") + check_tip_lines(fv, lines, "forever")
+    psets = [("era", load("procs_wow_classic_era.json")), ("forever", load("procs_wowf.json"))]
+    procs = proc_tables([d for _, d in psets])
+    pread, pbad = check_proc_tables(psets, procs)
+    io.open(os.path.join(SRC, "proc-report.txt"), "w", encoding="utf-8", newline="\n").write(
+        "%d chance-on-hit texts read in %d languages, %d read differently from English\n" % (pread, len(LOCALES), len(pbad))
+        + "".join("%s %s spell %s: English %s, %s %s\n   %s\n   %s\n" % (n, loc, i, w, loc, g_, d, ld)
+                  for n, loc, i, w, g_, d, ld in pbad))
     b = ["-- BEGIN gen_locale_data (Tools/gen_locale_data.py writes this block - edit the generator)",
          "-- The engine's \"Equip:\" lines in percent and its fallback lines, per client language. They",
          "-- are spell texts, not GlobalStrings: read off Spell.Description_lang (Classic Era 1.15.9 and",
          "-- Forever 1.60.1, wago.tools, 9 Dec 2026) for every spell whose English text the English",
          "-- line reads. Tried before the English lines; the stat names are the engine's.",
+         "-- proc: the language's words in a \"Chance on hit:\" line - for damage after its number, for",
+         "-- \"every N sec\" and for stealing life; skills: its weapon-skill lines with the weapon's",
+         "-- subclass (the same texts, 19 Dec 2026; the English reader judges them in the generator).",
          "E.TIP_LINES = {"]
     for loc in LOCALES:
         b.append("  %s = {" % loc)
@@ -796,13 +930,31 @@ def main():
             for p, s in lines[loc][key]:
                 b.append("      { %s, %s }," % (lua_str(p), lua_str(s)))
             b.append("    },")
+        t = procs[loc]
+        b.append("    proc = {")
+        for key in ("damage", "never", "every", "steal"):
+            b.append("      %s = { %s }," % (key, ", ".join(lua_str(x) for x in t[key])))
+        b.append("    },")
+        b.append("    skills = {")
+        for p, sub in t["skills"]:
+            b.append("      { %s, %d }," % (lua_str(p), sub))
+        b.append("    },")
         b.append("  },")
     b += ["}", "-- END gen_locale_data"]
     put_block(os.path.join(HERE, "StatCapData_Era.lua"), "\n".join(b))
     n = sum(len(lines[l]["lines"]) + len(lines[l]["fallback"]) for l in LOCALES)
     print("Era/Forever: %d lines in %d languages, %d spells read differently from English" % (n, len(LOCALES), bad))
+    print("Chance on hit: %d texts read in %d languages, %d read differently from English (proc-report.txt); "
+          "%d weapon-skill lines" % (pread, len(LOCALES), len(pbad), sum(len(procs[l]["skills"]) for l in LOCALES)))
     if bad:
         raise SystemExit("a language reads a spell text differently from English")
+    # The proc reader is held to what it reached on 24 Dec 2026, not to zero: 254 of 5202 differ - 194 where the
+    # language reads less (a text in two parts, "loses N health" for a bleed), 38 where it counts the ticks of a
+    # damage over time that English's wording misses, 22 where English reads nothing and the language something.
+    more = sum(1 for _, _, _, w, g_, _, _ in pbad if w == 0 and g_ > 0)
+    if len(pbad) > 0.06 * pread or more > 30:
+        raise SystemExit("the languages' proc lines drifted: %d of %d differ from English (%d read where English reads "
+                         "nothing); see proc-report.txt" % (len(pbad), pread, more))
 
 
 if __name__ == "__main__":
