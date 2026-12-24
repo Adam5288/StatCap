@@ -1229,7 +1229,9 @@ end
 -- to be scored on its own as well (ilvl x 10), which made every item weigh about the
 -- same and is no measure of how much stronger it makes you. Returns the score and
 -- the primary stat it carries, which the whole character needs to find its own base.
-local function retailItemScore(link, sd)
+-- parts, sign: a table that takes each stat's points (times sign), for the reckoning the
+-- tooltip shows - the new item with +1, the one it replaces with -1.
+local function retailItemScore(link, sd, parts, sign)
   local score, prim = 0, 0
   local stats = safe((C_Item and C_Item.GetItemStats) or GetItemStats, link)
   if type(stats) == "table" then
@@ -1238,14 +1240,19 @@ local function retailItemScore(link, sd)
     else prim = stats.ITEM_MOD_INTELLECT_SHORT end
     prim = tonumber(prim) or 0
     score = score + prim * 1.0
+    if parts and prim ~= 0 then parts[sd.primary] = (parts[sd.primary] or 0) + sign * prim end
     -- Secondary weights by priority rank: #1 = 0.82, #2 = 0.64, #3 = 0.46, #4 = 0.28
     local w = {}
     for i, st in ipairs(sd.stats or {}) do w[st] = 1.0 - i * 0.18 end
     for key, statName in pairs(RETAIL_MOD) do
       local v = stats[key]
-      if v and w[statName] then score = score + v * w[statName] end
+      if v and w[statName] then
+        score = score + v * w[statName]
+        if parts then parts[statName] = (parts[statName] or 0) + sign * v * w[statName] end
+      end
     end
     score = score + num(stats.ITEM_MOD_STAMINA_SHORT) * 0.05
+    if parts then parts.Stamina = (parts.Stamina or 0) + sign * num(stats.ITEM_MOD_STAMINA_SHORT) * 0.05 end
   end
   return score, prim
 end
@@ -1294,6 +1301,22 @@ do
 end
 
 Whole.RETAIL_PRIMARY = { Strength = 1, Agility = 2, Intellect = 4 }   -- UnitStat's order
+
+-- The rows of a reckoning (ns.AddWhy shows them): each stat's points as a percent of the whole
+-- character, to the nearest tenth, the biggest first; what it was measured against by name.
+function Whole.whyRows(parts, total, against)
+  local why = { vs = #against > 0 and table.concat(against, " + ") or nil, rows = {} }
+  for stat, pts in pairs(parts) do
+    local pct = pts / total * 1000
+    pct = (pct >= 0 and math.floor(pct + 0.5) or math.ceil(pct - 0.5)) / 10
+    if pct ~= 0 then why.rows[#why.rows + 1] = { stat, pct } end
+  end
+  table.sort(why.rows, function(a, b)
+    if math.abs(a[2]) ~= math.abs(b[2]) then return math.abs(a[2]) > math.abs(b[2]) end
+    return a[1] < b[1]
+  end)
+  return why
+end
 
 -- Retail weapon damage. A Strength or Agility spec's strikes scale with attack power, and the
 -- game adds the weapon to it: six attack power per point of weapon DPS, which is six points of
@@ -1399,7 +1422,7 @@ local function retailEvalItem(link)
   local mhDps = Whole.retailDps(GetInventoryItemLink("player", 16), sd)
   local ohDps = Whole.retailDps(GetInventoryItemLink("player", 17), sd)
   local before = Whole.retailWeapon(mhDps, ohDps)
-  local delta, empty
+  local delta, empty, best, weapon
   if combined then
     local eqScore = 0
     empty = true
@@ -1407,7 +1430,8 @@ local function retailEvalItem(link)
       local eqLink = GetInventoryItemLink("player", slot)
       if eqLink then eqScore, empty = eqScore + retailItemScore(eqLink, sd), false end
     end
-    delta = itemScore - eqScore + (newDps and Whole.retailWeapon(newDps) - before or 0)
+    weapon = newDps and Whole.retailWeapon(newDps) - before or 0
+    delta = itemScore - eqScore + weapon
   else
     for _, slot in ipairs(slots) do
       local eqLink = GetInventoryItemLink("player", slot)
@@ -1416,12 +1440,26 @@ local function retailEvalItem(link)
       if slot == 16 and newDps then after = Whole.retailWeapon(newDps, ohDps)
       elseif slot == 17 then after = Whole.retailWeapon(mhDps, newDps) end
       local d = itemScore - sc + (after - before)
-      if not delta or d > delta or (d == delta and not eqLink) then delta, empty = d, not eqLink end
+      if not delta or d > delta or (d == delta and not eqLink) then delta, empty, best, weapon = d, not eqLink, slot, after - before end
     end
   end
-  local share = Whole.share(delta, Whole.retail(sd))
+  local total = Whole.retail(sd)
+  local share = Whole.share(delta, total)
   if not share then return nil end
-  return { name = name, delta = delta, share = share, pct = (not empty) and share or nil }
+  -- The reckoning: the same scoring once more, the new item added and the worn one taken
+  -- away, and the two hands' weapon damage as the one row it is.
+  local parts, against = {}, {}
+  retailItemScore(link, sd, parts, 1)
+  for _, slot in ipairs(combined and slots or { best }) do
+    local eqLink = GetInventoryItemLink("player", slot)
+    if eqLink then
+      retailItemScore(eqLink, sd, parts, -1)
+      against[#against + 1] = GetItemInfo(eqLink) or (eqLink:match("%[(.-)%]")) or "item"
+    end
+  end
+  if weapon and weapon ~= 0 then parts["Weapon damage"] = weapon end
+  return { name = name, delta = delta, share = share, pct = (not empty) and share or nil,
+           why = Whole.whyRows(parts, total, against) }
 end
 
 -- The whole character on the classic engine (TBC): everything worn, scored with the
