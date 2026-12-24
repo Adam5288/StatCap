@@ -2966,6 +2966,118 @@ local function PlaceRow(obj, y)
 end
 
 ------------------------------------------------------------------------
+-- UPGRADES IN YOUR BAGS: a section at the foot of the panel, on every client (Adam's pick,
+-- 24 Dec 2026: sheet N1, option 1). What the bag badges mark one by one, in one list: the
+-- upgrades in the bags by how much they give, the biggest first, each with the worn item it
+-- was measured against under its name. No text is cut - a long name wraps and the panel
+-- grows with the list - and past ns.BAG_ROWS rows one line says how many more there are.
+-- /stc bags turns the section off.
+-- The bags are read again only when something an answer rests on has changed (an event of the
+-- game, or the list the items are judged by): hovering an item redraws the panel, and it must
+-- not send sixty items through the scoring each time.
+------------------------------------------------------------------------
+ns.BAG_ROWS = 5
+ns.bagListDirty = true
+ns.BagUpgradeList = function()
+  local key = tostring(curCtx.role) .. tostring(curCtx.weights) .. tostring(curCtx.context) .. tostring(ns.fvSd)
+    .. tostring(curCtx.retailSd) .. tostring(ns.bagListKey and ns.bagListKey() or "")
+  if not ns.bagListDirty and ns.bagList and ns.bagList.key == key then return ns.bagList end
+  local getLink = (C_Container and C_Container.GetContainerItemLink) or rawget(_G, "GetContainerItemLink")
+  local getSlots = (C_Container and C_Container.GetContainerNumSlots) or rawget(_G, "GetContainerNumSlots")
+  local list, seen = { key = key }, {}
+  if type(getLink) == "function" and type(getSlots) == "function" then
+    for bag = 0, 4 do
+      for slot = 1, tonumber(safe(getSlots, bag)) or 0 do
+        local link = safe(getLink, bag, slot)
+        if type(link) == "string" and not seen[link] then
+          seen[link] = true
+          local pct = bagUpgradePct(link)
+          local r = pct and evalItem(link)
+          if r then
+            local vs = (r.why and r.why.vs) or (r.vsName ~= "empty slot" and r.vsName) or nil
+            list[#list + 1] = { link = link, name = r.name or "?", sort = pct, pct = r.pct and pct or nil, vs = vs }
+          end
+        end
+      end
+    end
+  end
+  table.sort(list, function(a, b)
+    if a.sort ~= b.sort then return a.sort > b.sort end
+    return a.name < b.name
+  end)
+  ns.bagList, ns.bagListDirty = list, false
+  return list
+end
+-- Places the section from y down and returns the y under it (y itself when there is nothing
+-- to show). Called by every client's layout, right before the panel takes its height.
+UI.BagUpgrades = function(y)
+  local f = UI.frame
+  if not f then return y end
+  if not UI.bagHeader then
+    UI.bagHeader = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    UI.bagHeader:SetJustifyH("LEFT")
+    UI.bagMore = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    UI.bagMore:SetJustifyH("LEFT")
+    UI.bagRows = {}
+    for i = 1, ns.BAG_ROWS do
+      local row = { name = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"),
+                    pct = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"),
+                    sub = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall") }
+      row.name:SetJustifyH("LEFT"); row.sub:SetJustifyH("LEFT"); row.pct:SetJustifyH("RIGHT")
+      if row.name.SetWordWrap then row.name:SetWordWrap(true); row.sub:SetWordWrap(true) end
+      UI.bagRows[i] = row
+    end
+  end
+  local list = (StatCapDB and StatCapDB.bagList == false or not f:IsShown()) and {} or ns.BagUpgradeList()
+  local function hide(row) row.name:Hide(); row.pct:Hide(); row.sub:Hide() end
+  if #list == 0 then
+    UI.bagHeader:Hide(); UI.bagMore:Hide()
+    for _, row in ipairs(UI.bagRows) do hide(row) end
+    return y
+  end
+  local big, strong = ns.UpgradeSteps()
+  y = y - 6
+  UI.bagHeader:SetText("|cffffd100UPGRADES IN YOUR BAGS|r")
+  PlaceRow(UI.bagHeader, y); UI.bagHeader:Show()
+  y = y - math.max(UI.bagHeader:GetStringHeight() + 4, 16)
+  for i, row in ipairs(UI.bagRows) do
+    local e = list[i]
+    if e then
+      local hex = (not e.pct or e.pct >= big) and "bf5aff" or (e.pct >= strong and "ffb020" or "40ff9a")
+      local icon = rawget(_G, "GetItemIcon") and GetItemIcon(e.link)
+      row.pct:SetText("|cff" .. hex .. (e.pct and string.format("+%.1f%%", math.min(e.pct, 999)) or "empty slot") .. "|r")
+      row.pct:ClearAllPoints()
+      row.pct:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, y)
+      -- the item in its own colour (its link carries it), wrapping left of the percent
+      row.name:SetText((icon and ("|T" .. icon .. ":14:14:0:0|t ") or "") .. (e.link:match("(|c%x+).-|h%[") or "")
+        .. e.name .. "|r")
+      -- a width of its own, so a long name wraps under itself and its height can be asked for
+      local wide = (f:GetWidth() or 268) - 2 * PAD
+      row.name:ClearAllPoints()
+      row.name:SetWidth(wide - 72)
+      row.name:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, y)
+      row.name:Show(); row.pct:Show()
+      y = y - math.max(row.name:GetStringHeight(), 12) - 1
+      if e.vs then
+        row.sub:SetText("over " .. e.vs)
+        row.sub:ClearAllPoints()
+        row.sub:SetWidth(wide)
+        row.sub:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, y)
+        row.sub:Show()
+        y = y - math.max(row.sub:GetStringHeight(), 10)
+      else row.sub:Hide() end
+      y = y - 5
+    else hide(row) end
+  end
+  if #list > #UI.bagRows then
+    UI.bagMore:SetText(string.format("+%d more", #list - #UI.bagRows))
+    PlaceRow(UI.bagMore, y); UI.bagMore:Show()
+    y = y - math.max(UI.bagMore:GetStringHeight() + 2, 12)
+  else UI.bagMore:Hide() end
+  return y
+end
+
+------------------------------------------------------------------------
 -- RETAIL path. Detect spec via GetSpecialization, read live secondaries, and
 -- coach item level > primary > secondary priority (no caps). Fills the SAME
 -- widgets as the classic Refresh; classic code is never touched on retail.
@@ -3271,6 +3383,7 @@ local function RefreshRetail()
   end
   -- Fixed floor = the tallest layout (rogue: 6 priorities + 3 cap bars), so the
   -- window keeps ONE size no matter which class/spec/context you toggle to.
+  if UI.BagUpgrades then y = UI.BagUpgrades(y) end
   UI.frame:SetHeight(math.max(-y + PAD, 430))
 end
 
@@ -4611,6 +4724,7 @@ local function RefreshForever()
   for i = 1, PRIO_MAX do
     if UI.prio[i]:IsShown() then PlaceRow(UI.prio[i], y); y = y - 15 end
   end
+  if UI.BagUpgrades then y = UI.BagUpgrades(y) end
   UI.frame:SetHeight(math.max(-y + PAD, 300))
 end
 
@@ -5263,6 +5377,7 @@ UI.RefreshMists = function()
   for i = 1, PRIO_MAX do
     if UI.prio[i]:IsShown() then PlaceRow(UI.prio[i], y); y = y - 15 end
   end
+  if UI.BagUpgrades then y = UI.BagUpgrades(y) end
   UI.frame:SetHeight(math.max(-y + PAD, 300))
 end
 
@@ -5690,6 +5805,7 @@ UI.RefreshEra = function()
   else
     UI.prioHeader:Hide()
   end
+  if UI.BagUpgrades then y = UI.BagUpgrades(y) end
   UI.frame:SetHeight(math.max(-y + PAD, 300))
 end
 
@@ -5861,6 +5977,7 @@ function Refresh()
 
   -- Fixed floor = the tallest layout (rogue: 6 priorities + 3 cap bars), so the
   -- window keeps ONE size no matter which class/spec/context you toggle to.
+  if UI.BagUpgrades then y = UI.BagUpgrades(y) end
   UI.frame:SetHeight(math.max(-y + PAD, 430))
 end
 
@@ -7363,6 +7480,7 @@ if ns.ERA then
   pcall(ev.RegisterEvent, ev, "UPDATE_SHAPESHIFT_FORM")   -- a feral druid's list follows bear form
 end
 -- Shift pressed over an item already on screen: the reckoning joins the tooltip that is up.
+pcall(ev.RegisterEvent, ev, "BAG_UPDATE_DELAYED")           -- the panel lists the upgrades in the bags
 if pcall(ev.RegisterEvent, ev, "MODIFIER_STATE_CHANGED") then
   ns.OnModifier = function()
     local tt = GameTooltip
@@ -7374,6 +7492,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     if ns.OnModifier then ns.OnModifier() end
     return
   end
+  ns.bagListDirty = true     -- a bag, the gear or the character changed: the list of upgrades is read again
   if FOREVER and event ~= "ADDON_LOADED" and event ~= "COMBAT_RATING_UPDATE" then ns.foreverTalents = nil end
   if event == "ADDON_LOADED" and arg1 == ADDON then
     ns.TakeOverOldName()
@@ -7722,6 +7841,11 @@ SlashCmdList["STATCAP"] = function(msg)
     if StatCapDB.why == "shift" then StatCapDB.why = nil end
     print("|cffffd100StatCap|r: what an upgrade is made of shows "
       .. (({ always = "on every upgrade", off = "never" })[StatCapDB.why or ""] or "while you hold Shift") .. ".")
+  elseif msg == "bags" then
+    if StatCapDB.bagList == false then StatCapDB.bagList = nil else StatCapDB.bagList = false end
+    print("|cffffd100StatCap|r: the panel " .. (StatCapDB.bagList == false and "no longer lists" or "lists")
+      .. " the upgrades in your bags.")
+    if Refresh then Refresh() end
   elseif msg == "down" then
     if StatCapDB.down == false then StatCapDB.down = nil else StatCapDB.down = false end
     print("|cffffd100StatCap|r: an item that is no upgrade "
