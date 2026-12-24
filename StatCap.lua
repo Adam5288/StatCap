@@ -5625,7 +5625,7 @@ local function ShowSettingsMenu(anchor)
       root:CreateCheckbox("Tooltip verdict line", function() return db.tooltip end,
         function() db.tooltip = not db.tooltip end)
       root:CreateCheckbox("Gem hint on empty sockets", function() return db.gemHints ~= false end,
-        function() db.gemHints = (db.gemHints == false) or nil end)
+        function() if db.gemHints == false then db.gemHints = nil else db.gemHints = false end end)
       root:CreateCheckbox("Upgrade badges", function() return db.bagBadge end,
         function() db.bagBadge = not db.bagBadge; RefreshBadges(); wipe(bagCache) end)
       local where = root:CreateButton("Show badges in")
@@ -5672,7 +5672,7 @@ local function ShowSettingsMenu(anchor)
         func = function() db.tooltip = not db.tooltip end },
       { text = "Gem hint on empty sockets", keepShownOnClick = true,
         checked = function() return db.gemHints ~= false end,
-        func = function() db.gemHints = (db.gemHints == false) or nil end },
+        func = function() if db.gemHints == false then db.gemHints = nil else db.gemHints = false end end },
       { text = "Upgrade badges", keepShownOnClick = true, checked = function() return db.bagBadge end,
         func = function() db.bagBadge = not db.bagBadge; RefreshBadges(); wipe(bagCache) end },
       { text = "Show badges in", notCheckable = true, hasArrow = true, menuList = (function()
