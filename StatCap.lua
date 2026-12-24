@@ -1003,6 +1003,11 @@ ns.FV_WHILE = {   -- wording, stat, second stat; a longer wording before the one
   { "strength", "Strength" }, { "agility", "Agility" }, { "intellect", "Intellect" }, { "spirit", "Spirit" },
 }
 ns.fvWhile = function(low)
+  if ns.locLines == nil then ns.locSetup() end
+  if ns.locLines then
+    local got = ns.locWhile(low)
+    if got then return got end
+  end
   local use = low:sub(1, 4) == "use:"
   local share
   local dur = tonumber(low:match("for (%d+) sec")) or tonumber(low:match("lasts (%d+) sec"))
@@ -1053,6 +1058,176 @@ ns.fvWhile = function(low)
     end
   end
   return out
+end
+-- The same lines in the client's own language. No wording is read here: Tools/gen_line_data.py
+-- takes every item effect text the English readers above and ns.fvProcBuff read (Blizzard's own
+-- spell texts per language, wago.tools), and files the same text in each language under a number
+-- made of its letters (ns.locKey: the letters only, "#" for a number, "#~" for a number of
+-- seconds), with one letter per number saying what it is:
+--   d how long, p the chance in percent, c the proc's own cooldown, r procs a minute, e extra
+--   attacks, x nothing, a capital the amount of a stat (D.LINES.stats, "A" the first); "!" in
+--   front: one extra attack that the line names without a number.
+-- So a line is read only when it is letter for letter a text the generator has judged against
+-- English, and every other line stays unread, as before. The cooldown of a "Use:" line is not
+-- in the text: the game adds it in its own words, and it is read with the game's own strings.
+ns.locEsc = function(s) return (s:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")) end
+-- "(%d |4hour:hours; cooldown)" -> the text with each of its forms
+ns.locForms = function(s)
+  local out = { s }
+  for _ = 1, 4 do
+    local nxt, changed = {}, false
+    for _, v in ipairs(out) do
+      local a, b, forms = v:find("|4([^;]*);")
+      if a then
+        changed = true
+        for form in (forms .. ":"):gmatch("([^:]*):") do nxt[#nxt + 1] = v:sub(1, a - 1) .. form .. v:sub(b + 1) end
+      else
+        nxt[#nxt + 1] = v
+      end
+    end
+    out = nxt
+    if not changed then break end
+  end
+  return out
+end
+ns.locSetup = function()
+  local L = ns.Data and ns.Data.LINES
+  local loc = type(rawget(_G, "GetLocale")) == "function" and GetLocale() or ""
+  ns.locLines, ns.locStats = (L and L[loc]) or false, L and L.stats
+  if ns.Data then ns.Data.LINES = nil end       -- the other languages are not kept
+  if not ns.locLines then return end
+  local function G(k)
+    local v = rawget(_G, k)
+    return type(v) == "string" and ns.lower(v) or nil
+  end
+  ns.locUse, ns.locEquip = G("ITEM_SPELL_TRIGGER_ONUSE"), G("ITEM_SPELL_TRIGGER_ONEQUIP")
+  -- a cooldown in one unit has a string of its own ("(%d Min Cooldown)") ...
+  local forms, units = {}, {}
+  for _, e in ipairs({ { "ITEM_COOLDOWN_TOTAL_SEC", 1 }, { "ITEM_COOLDOWN_TOTAL_MIN", 60 },
+                       { "ITEM_COOLDOWN_TOTAL_HOURS", 3600 }, { "ITEM_COOLDOWN_TOTAL_DAYS", 86400 } }) do
+    for _, v in ipairs(ns.locForms(G(e[1]) or "")) do
+      if v:find("%d", 1, true) then
+        forms[#forms + 1] = { "^(.*)" .. (ns.locEsc(v):gsub("%%%%d", "(%%d+)")) .. "%s*$", e[2] }
+      end
+    end
+  end
+  -- ... and one of several units goes into "(%s Cooldown)" as numbers with the game's short units
+  for _, e in ipairs({ { "SECONDS_ABBR", 1 }, { "MINUTES_ABBR", 60 }, { "HOURS_ABBR", 3600 }, { "DAYS_ABBR", 86400 },
+                       { "D_SECONDS", 1 }, { "D_MINUTES", 60 }, { "D_HOURS", 3600 }, { "D_DAYS", 86400 },
+                       { "INT_SPELL_DURATION_SEC", 1 }, { "INT_SPELL_DURATION_MIN", 60 },
+                       { "INT_SPELL_DURATION_HOURS", 3600 }, { "INT_SPELL_DURATION_DAYS", 86400 } }) do
+    for _, v in ipairs(ns.locForms(G(e[1]) or "")) do
+      local w = v:gsub("%%d", ""):gsub("%s", ""):gsub("[%.,]+$", "")
+      if w ~= "" and units[w] == nil then units[w] = e[2] end
+    end
+  end
+  local total = G("ITEM_COOLDOWN_TOTAL") or ""
+  local a, b = total:find("%s", 1, true)
+  ns.locCdAny = a and ("^(.*)" .. ns.locEsc(total:sub(1, a - 1)) .. "(.-)" .. ns.locEsc(total:sub(b + 1)) .. "%s*$") or nil
+  ns.locCdForms, ns.locUnits = forms, units
+  -- a number of seconds, as the game writes one in a spell text ("%d sek.", "%d s", "%dç§’")
+  local sec = G("INT_SPELL_DURATION_SEC") or ""
+  a, b = sec:find("%d", 1, true)
+  if a then
+    local after = sec:sub(b + 1)
+    local last = after:byte(#after)
+    -- a unit that ends in a plain letter must end there: "20 s" is seconds, "20 soins" is not
+    ns.locSecTail = last ~= nil and last >= 97 and last <= 122
+    ns.locSec = ns.locEsc(sec:sub(1, a - 1)) .. "(%d+)" .. ns.locEsc(after) .. (ns.locSecTail and "([^%l\128-\255])" or "")
+  end
+end
+-- the cooldown at the end of a "Use:" line, in seconds, and the line without it
+ns.locCooldown = function(s)
+  for _, f in ipairs(ns.locCdForms or {}) do
+    local rest, n = s:match(f[1])
+    if rest then return rest, tonumber(n) * f[2] end
+  end
+  local rest, inner = nil, nil
+  if ns.locCdAny then rest, inner = s:match(ns.locCdAny) end
+  if not rest then return s, nil end
+  local cd = 0
+  for n, word in inner:gmatch("(%d+)%s*([^%d%s]+)") do
+    local mult = ns.locUnits[(word:gsub("[%.,]+$", ""))]
+    if not mult then return s, nil end
+    cd = cd + tonumber(n) * mult
+  end
+  if cd <= 0 then return s, nil end
+  return rest, cd
+end
+-- a line's letters and its numbers, in order
+ns.locKey = function(s)
+  local nums = {}
+  s = s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[#~]", "")
+  s = s:gsub("(%d)\194\160(%d%d%d)", "%1%2"):gsub("(%d)\226\128\175(%d%d%d)", "%1%2")   -- "3 236"
+  if ns.locSec then
+    if ns.locSecTail then s = (s .. " "):gsub(ns.locSec, "%1~%2") else s = s:gsub(ns.locSec, "%1~") end
+  end
+  s = s:gsub("%d[%d%.,]*", function(m)
+    nums[#nums + 1] = (m:gsub("[%.,]+$", ""))
+    return "#"
+  end)
+  return (s:gsub("[^%l#~\128-\255]", "")), nums
+end
+ns.locHash = function(s)
+  local h = 5381
+  for i = 1, #s do h = (h * 33 + s:byte(i)) % 4294967296 end
+  return h
+end
+-- kind: "u" a Use line, "e" an Equip line, "h" what follows "Chance on hit:"; cd: a Use line's
+-- cooldown. Returns { [stat] = average amount } (or nil) and the extra attacks (or nil).
+ns.locRead = function(kind, body, cd)
+  local key, nums = ns.locKey(body)
+  local roles = ns.locLines[ns.locHash(kind .. key)]
+  if not roles then return nil end
+  local extra
+  if roles:sub(1, 1) == "!" then extra, roles = 1, roles:sub(2) end
+  if #roles ~= #nums then return nil end
+  local dur, pct, pcd, rppm
+  for i = 1, #nums do
+    local r = roles:sub(i, i)
+    if r == "r" then rppm = tonumber((nums[i]:gsub(",", ".")))
+    elseif r ~= "x" then
+      local n = tonumber((nums[i]:gsub("[%.,]", "")))
+      if not n then return nil end
+      nums[i] = n
+      if r == "d" then dur = dur or n elseif r == "p" then pct = n elseif r == "c" then pcd = n
+      elseif r == "e" then extra = n end
+    end
+  end
+  local share
+  if dur then
+    if kind == "u" then
+      share = cd and cd > 0 and math.min(1, dur / cd) or nil
+    elseif kind == "e" then
+      if pct and pct > 0 and pcd then share = math.min(1, dur / (pcd + ns.FV_HIT_GAP * 100 / pct))
+      elseif rppm then share = math.min(1, dur * rppm / 60) end
+    else
+      share = math.min(1, dur * (ns.FV_PROCS_PER_MIN or 1) / 60)
+    end
+  end
+  local out
+  for i = 1, #nums do
+    local b = roles:byte(i)
+    if b >= 65 and b <= 90 then
+      if not share then return nil end
+      for name in ((ns.locStats and ns.locStats[b - 64]) or ""):gmatch("[^+]+") do
+        out = out or {}
+        out[name] = (out[name] or 0) + nums[i] * share
+      end
+    end
+  end
+  return out, extra
+end
+ns.locWhile = function(low)
+  local u, e = ns.locUse, ns.locEquip
+  if u and u ~= "" and low:sub(1, #u) == u then
+    local body, cd = ns.locCooldown(low:sub(#u + 1))
+    if not cd then return nil end
+    return (ns.locRead("u", body, cd))
+  elseif e and e ~= "" and low:sub(1, #e) == e then
+    return (ns.locRead("e", low:sub(#e + 1)))
+  end
+  return nil
 end
 -- The same for a whole item (Mists, whose stats come from the item-stats call and not from its
 -- lines): what its tooltip's lines give for a while, or false. Remembered once the item has loaded.
@@ -4310,6 +4485,11 @@ do
     for i, p in ipairs(tl and tl.fallback or {}) do table.insert(FALLBACK, i, p) end
     -- the client language's words for a proc's damage and its weapon-skill lines (same generator)
     ns.fvProcWords, ns.fvSkillLines = tl and tl.proc, tl and tl.skills
+    -- every client has the proc words (StatCapData.lua, Tools/gen_line_data.py: the four clients'
+    -- texts together); the Era file's own stay for a package without them
+    local pwAll = D.PROC_WORDS and D.PROC_WORDS[(rawget(_G, "GetLocale") and GetLocale()) or ""]
+    if pwAll then ns.fvProcWords = pwAll end
+    D.PROC_WORDS = nil
     -- A chance may be written with a decimal: Forever says "by 1.0%" where Classic Era says
     -- "by 1%" (seen 19 Dec 2026 - the whole-number pattern read nothing, and a chest with 1%
     -- hit scored as if it had none). Every line reads both, with a point or a comma.
@@ -4415,6 +4595,11 @@ do
   ns.FV_PROC_STAT = { strength = "Strength", agility = "Agility", ["attack power"] = "Attack Power",
     ["haste rating"] = "Haste Rating" }
   ns.fvProcBuff = function(t)
+    if ns.locLines == nil then ns.locSetup() end
+    if ns.locLines then
+      local got, more = ns.locRead("h", t)
+      if got or more then return got, more end
+    end
     local out, extra
     local function up(dur) return math.min(1, tonumber(dur) * ns.FV_PROCS_PER_MIN / 60) end
     for stat, n, dur in t:gmatch("increases? ([%a' ]-) by (%d+) for (%d+) sec") do
