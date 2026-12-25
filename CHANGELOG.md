@@ -3,6 +3,34 @@
 
 ---
 
+# StatCap 1.5.0
+
+*25 December 2026*
+
+## A tidier window
+
+The window has been tidied up on every client. The logo sits by the title, the buttons are in
+gold, the NOW line has a box of its own, each heading ends in a fine rule, the bars are slimmer
+and your numbers stand in a straight column.
+
+## Item effects in your own language
+
+On TBC Anniversary, Mists of Pandaria Classic, Classic Era and Forever, "Use" and "Chance on hit"
+effects are now read in nine languages. An item with such an effect gets the same verdict
+whichever language you play in.
+
+## A badge in the new auction house
+
+The new auction house shows the upgrade badge on the item you are about to buy.
+
+## Forever's stat orders, after the guides
+
+Forever's stat orders follow the guides as they read today. Shadow, Fire and Arcane now count
+Spell Piercing, Protection Paladin has a new order, Restoration Druid counts Spell Haste,
+Discipline puts Intellect above MP5, and Survival counts Intellect and Strength.
+
+---
+
 # StatCap 1.4.1
 
 *24 December 2026*
