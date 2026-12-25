@@ -13,7 +13,8 @@ the game's own tree headings first; this list decides only on a client that offe
 
 The stat lists come from the guide harvests of 5 Nov 2026 (CoachProbe/forever_guides/2026-11-05,
 one JSON per class + SUMMARY.md) and 9 Dec 2026 (forever_guides/2026-12-09/SUMMARY.md: the 16 trees
-that had none, read again, with a fifth site added). A tree gets a list here only when two or more
+that had none, read again, with a fifth site added) and 24 Dec 2026 (forever_guides/2026-12-24/harvest.json
+and SUMMARY.md: every page of all five sites read again). A tree gets a list here only when two or more
 independent level-60 lists agree on its order; every other tree keeps Era's list as a stand-in,
 which the addon labels as such. Importing this file writes nothing: the tests read SPECS from it."""
 import io
@@ -66,17 +67,21 @@ TREES = {
 # name and no site name: the notes are read by players.
 #
 # How each order was put together (per-source orders: forever_guides/2026-11-05/<class>.json, and
-# for the lists marked "read": "9 Dec 2026" forever_guides/2026-12-09/SUMMARY.md):
+# for the lists marked "read": "24 Dec 2026" forever_guides/2026-12-09/SUMMARY.md):
 # only level-60 ranked lists count; a stat is a row when at least two of them rank it; the
 # order is the one most of them agree on, and where they split the note says so. Weapon
 # damage is no row (the engine counts it for melee and hunters by itself). A stat one list
-# alone ranks is left out, and so are Spirit and Stamina trailing at the very end of a damage
-# list. Two builds step outside these rules, and say so at their entry: Arms (its last row)
-# and Protection Paladin (its three sources rank different things, so the order below the top
-# three is a reading of them, not a count). From 9 Dec: an adjacent swap with a majority behind it,
-# or a split on a row no item is counted for, still makes a list; a counted row that moves two
-# places or more without a majority keeps the tree on the stand-in (Protection
-# Warrior, Retribution, Holy Priest, Affliction, both Feral trees).
+# alone ranks is left out, and so is Stamina trailing at the very end of a list that is no
+# tank's (Spirit stays where two lists rank it). One build steps outside these rules, and says
+# so at its entry: Arms (its last row). From 9 Dec: an adjacent swap with a majority behind it
+# still makes a list; a row of the list that moves two places or more without a majority keeps
+# the tree on the stand-in (Protection Warrior, Retribution, Holy Priest, Affliction, both Feral
+# trees). A majority is more than one list ahead: three against two is a split (Holy Priest).
+# A stat that two lists rank but place far apart, and that is no row yet, is left out and named
+# in the note (Elemental's haste and spell piercing, Subtlety's attack power).
+# 24 Dec: two authors each write for two sites now (count each once): Fury's Wowhead and Method
+# pages, and as before Wowhead and Mobalytics for Enhancement and Feral, Wowhead and Warcraft
+# Tavern for Warlock.
 # ---------------------------------------------------------------------------------------
 SCORED = {
     "Strength", "Agility", "Stamina", "Intellect", "Spirit", "Attack Power", "Hit", "Crit",
@@ -116,19 +121,15 @@ HIT = "Hit first, up to the cap on the hit bar"
 SPELL_HIT = "Spell hit first, up to the cap on the hit bar"
 
 _HUNTER_RANGED = {
-    "stats": ["Hit", "Crit", "Agility", "Intellect", "Attack Power"], "read": "9 Dec 2026",
+    "stats": ["Hit", "Crit", "Agility", "Intellect", "Attack Power"], "read": "24 Dec 2026",
     "notes": HIT + ", then crit, then agility: two of the three guides place crit above agility, the third gives "
              "crit no place. Intellect ranks above attack power.",
 }
 _ROGUE = {
-    "stats": ["Hit", "Expertise", "Agility", "Crit"], "read": "9 Dec 2026",
+    "stats": ["Hit", "Expertise", "Agility", "Crit"], "read": "24 Dec 2026",
     "notes": HIT + ", then expertise - the guides differ on which of the two leads - then agility, then crit.",
 }
-_MAGE_HASTE = {
-    "stats": ["Spell Hit", "Spell Damage", "Spell Crit", "Spell Haste", "Intellect", "Spirit"], "read": "9 Dec 2026",
-    "notes": SPELL_HIT + ", then spell damage, then crit. Two of the three guides rank haste above intellect; "
-             "spirit comes last.",
-}
+_MAGE_STATS = ["Spell Hit", "Spell Damage", "Spell Crit", "Spell Haste", "Spell Piercing", "Intellect", "Spirit"]
 
 SPECS = {
     "WARRIOR": {
@@ -139,7 +140,7 @@ SPECS = {
         # stat table: kept as the last row, because it is what Strength gives and a stat that is no row
         # counts for next to nothing on an item.
         "Arms": {
-            "stats": ["Hit", "Expertise", "Crit", "Strength", "Haste", "Agility", "Attack Power"], "read": "9 Dec 2026",
+            "stats": ["Hit", "Expertise", "Crit", "Strength", "Haste", "Agility", "Attack Power"], "read": "24 Dec 2026",
             "notes": HIT + ", then expertise and crit - the guides differ on which of the two leads, and one gives "
                      "expertise no place - then strength. Haste and agility follow; two of the three guides that rank "
                      "both put haste first. Attack power closes the list; one guide ranks it.",
@@ -147,25 +148,33 @@ SPECS = {
         # Four lists. Hit > Crit > Strength in three; Expertise second in two, low or absent in two (a
         # row no item is counted for); Haste between Crit and Strength in both that rank it.
         "Fury": {
-            "stats": ["Hit", "Expertise", "Crit", "Haste", "Strength", "Agility"], "read": "9 Dec 2026",
+            "stats": ["Hit", "Expertise", "Crit", "Haste", "Strength", "Agility"], "read": "24 Dec 2026",
             "notes": HIT + ", then expertise, then crit, then haste, then strength, then agility. Two of the guides "
                      "rank expertise low or not at all, two give haste no place, and one rates agility above strength.",
         },
     },
     "PALADIN": {
-        # Three lists: Healing Power > Intellect > Crit in all; Spirit and MP5 one each way, one tie.
+        # Three lists: Healing Power > Intellect > Crit in two (24 Dec: the third now has Intellect > Crit >
+        # Healing Power - one more like it and the tree goes to the stand-in); Spirit and MP5 one each
+        # way, one tie.
         "Holy": {
-            "stats": ["Healing Power", "Intellect", "Spell Crit", "Spirit", "MP5"], "read": "9 Dec 2026",
+            "stats": ["Healing Power", "Intellect", "Spell Crit", "Spirit", "MP5"], "read": "24 Dec 2026",
             "notes": "Healing power first, then intellect, then crit, then spirit and MP5; the guides differ on which of "
-                     "those last two leads.",
+                     "those last two leads, and one guide puts intellect and crit ahead of healing power.",
         },
-        # Stamina, Defense and Spell Damage head all three sources (one ranks Hit between them);
-        # the rest follows the balanced profile of one, with Intellect and Strength as a second ranks them.
+        # 24 Dec, four lists and one short line (two of them revised since 9 Dec). Defense above Stamina
+        # 3-1, Stamina above Hit 4-0, Hit above Spell Damage 4-1, Hit above Expertise 4-0, Expertise
+        # above Spell Damage 3-1 - one older page is the dissenter each time. Intellect and Strength are
+        # ranked by that page alone now and are no rows. Below the top five: Armor > Block > Parry >
+        # Dodge where two or three rank them, Crit last (three rank it, below Spell Damage and Block).
+        # Where Armor stands against the threat stats rests on one page. Eight rows fit the panel: Parry
+        # and Dodge (two lists, after Block) are the ones left out, and the note says so.
         "Protection": {
-            "stats": ["Stamina", "Defense", "Spell Damage", "Hit", "Armor", "Intellect", "Strength"], "read": "9 Dec 2026",
-            "notes": "Stamina, Defense and spell damage sit at or near the top of every launch guide, though not in the "
-                     "same order. Hit and armor follow where a guide ranks them; intellect and strength close the list, "
-                     "and the guides differ on which of the two is worth more.",
+            "stats": ["Defense", "Stamina", "Hit", "Expertise", "Spell Damage", "Armor", "Block", "Crit"],
+            "read": "24 Dec 2026",
+            "notes": "Most guides lead with Defense until bosses can no longer crit you, then stamina, then hit and "
+                     "expertise, then spell damage; one older guide puts stamina and spell damage first. Armor, block "
+                     "and crit follow where a guide ranks them; parry and dodge come after block and are not ranked here.",
         },
     },
     "HUNTER": {
@@ -173,12 +182,14 @@ SPECS = {
         # Attack Power. The same third list is why Survival's note carries the same sentence.
         "Beast Mastery": _HUNTER_RANGED,
         "Marksmanship": _HUNTER_RANGED,
-        # Hit > Crit > Agility > Attack Power in two; Strength against Intellect goes both ways.
+        # Hit > Crit > Agility > Attack Power in two. 24 Dec: both lists that rank Intellect and Strength
+        # now put Intellect first (one flipped by 8 Dec; the other's three build tabs read alike, checked
+        # twice), and the one that ranks all three has Strength above Attack Power.
         "Survival": {
-            "stats": ["Hit", "Crit", "Agility", "Attack Power"], "read": "9 Dec 2026",
-            "notes": HIT + ", then crit, then agility, then attack power: two of the three guides place crit above "
-                     "agility, the third gives crit no place. The guides place strength and intellect differently, so "
-                     "neither is ranked here. The guides play the tree in melee with the bow beside it, so both hit "
+            "stats": ["Hit", "Crit", "Agility", "Intellect", "Strength", "Attack Power"], "read": "24 Dec 2026",
+            "notes": HIT + ", then crit, then agility: two of the three guides place crit above agility, the third "
+                     "gives crit no place. Intellect and strength follow in the two guides that rank them, intellect "
+                     "first, then attack power. The guides play the tree in melee with the bow beside it, so both hit "
                      "bars show and both weapons count.",
             # Forever's guides fight Survival in melee (Icy Veins: "melee dps"); Era keeps "ranged".
             "attack": "hybrid",
@@ -191,67 +202,90 @@ SPECS = {
         "Combat": _ROGUE,
         # Both lists go on in the same order through Haste and Strength; Attack Power is placed 1-1.
         "Subtlety": {
-            "stats": ["Hit", "Expertise", "Agility", "Crit", "Haste", "Strength"], "read": "9 Dec 2026",
+            "stats": ["Hit", "Expertise", "Agility", "Crit", "Haste", "Strength"], "read": "24 Dec 2026",
             "notes": HIT + ", then expertise - the guides differ on which of the two leads - then agility, crit, haste "
                      "and strength. The guides place attack power differently, so it is not ranked here.",
         },
     },
     "PRIEST": {
-        # Four lists: Intellect > Spirit > Crit in three; MP5 against Intellect is an adjacent swap, 2-1.
+        # Five lists (24 Dec: a fifth site has a page now, one old page is gone). Intellect above Spirit
+        # 4-1, Crit last in four. Intellect against MP5 is 2-2 now (was 2-1 for MP5), Spirit against MP5
+        # 2-2: the pairs give no order, so the place decides - Intellect is second in three of the five,
+        # MP5 in one.
         "Discipline": {
-            "stats": ["Healing Power", "MP5", "Intellect", "Spirit", "Spell Crit"], "read": "9 Dec 2026",
-            "notes": "Healing power first, then MP5 and intellect - the guides differ on which of the two leads, and one "
-                     "gives MP5 no place - then spirit, then crit.",
+            "stats": ["Healing Power", "Intellect", "MP5", "Spirit", "Spell Crit"], "read": "24 Dec 2026",
+            "notes": "Healing power first in every guide, then intellect, which most of them place second. The guides "
+                     "split evenly on intellect against MP5 and on spirit against MP5, and one gives MP5 no place. "
+                     "Crit closes the list.",
         },
-        # Hit > Spell Damage > Crit in two of three (the third swaps the last two); Intellect > Spirit.
+        # Six lists: Hit > Spell Damage > Crit in five (one swaps the last two); Intellect > Spirit in all
+        # that rank both. 24 Dec: Spell Piercing ranked by three, in all three right after that pair.
+        # (The new row moves Intellect and Spirit one place down, and with that the yardstick: Forever's
+        # share within x2 went from 91.2% to 90.0%, eight Shadow swaps out and a net of two Fire swaps in.
+        # The reference there has no spell piercing, so it keeps the two stats where they were.)
         "Shadow": {
-            "stats": ["Spell Hit", "Spell Damage", "Spell Crit", "Intellect", "Spirit"], "read": "9 Dec 2026",
-            "notes": SPELL_HIT + ", then spell damage, then crit - one guide swaps those two - then intellect, then spirit.",
+            "stats": ["Spell Hit", "Spell Damage", "Spell Crit", "Spell Piercing", "Intellect", "Spirit"], "read": "24 Dec 2026",
+            "notes": SPELL_HIT + ", then spell damage, then crit - one guide swaps those two - then spell piercing, "
+                     "which three of the six guides rank, all right after that pair, then intellect, then spirit.",
         },
     },
     "SHAMAN": {
-        # Three lists share Spell Damage > Crit > Intellect > MP5, hit first in two; a fourth leads with haste.
+        # Five lists. Spell Damage above Crit 3-2 (24 Dec; was 3-1): the order stands, one list from a
+        # split. Haste (first in one, third in another) and Spell Piercing (between Crit and Spell
+        # Damage in the two that rank it, which reverse the majority's order) have no place both lists
+        # could share, so neither is a row.
         "Elemental": {
-            "stats": ["Spell Hit", "Spell Damage", "Spell Crit", "Intellect", "MP5", "Spirit"], "read": "9 Dec 2026",
+            "stats": ["Spell Hit", "Spell Damage", "Spell Crit", "Intellect", "MP5", "Spirit"], "read": "24 Dec 2026",
             "notes": SPELL_HIT + ", then spell damage - one guide swaps those two - then crit, intellect, MP5 and "
-                     "spirit. The guides place haste anywhere from first to nowhere, so it is not ranked here.",
+                     "spirit. Three of the five guides keep spell damage ahead of crit; two put crit and spell piercing "
+                     "ahead of it. Haste ranges from first to no place, so neither it nor spell piercing is ranked here.",
         },
         # Held back until the guides had followed the 10 Nov hotfixes; both independent lists revised
         # after them (6 and 7 Dec) match on the first five rows. A third, older, has Strength > Intellect.
         "Enhancement": {
-            "stats": ["Hit", "Expertise", "Crit", "Intellect", "Strength", "Agility"], "read": "9 Dec 2026",
+            "stats": ["Hit", "Expertise", "Crit", "Intellect", "Strength", "Agility"], "read": "24 Dec 2026",
             "notes": HIT + ", then expertise, then crit, then intellect and strength, which the guides call close to "
                      "equal and order both ways, then agility. One guide puts strength and intellect ahead of crit.",
         },
         # Two lists, the same order; one of them adds Haste after Crit.
         "Restoration": {
-            "stats": ["Healing Power", "Spell Crit", "Intellect", "Spirit", "MP5"], "read": "9 Dec 2026",
+            "stats": ["Healing Power", "Spell Crit", "Intellect", "Spirit", "MP5"], "read": "24 Dec 2026",
             "notes": "Healing power first, then crit, then intellect, then spirit, then MP5; one guide swaps the last two.",
         },
     },
     "MAGE": {
-        # Fire and Arcane: Hit > Spell Damage > Crit in all three; Haste above Intellect in two.
-        "Arcane": _MAGE_HASTE,
-        "Fire": _MAGE_HASTE,
-        # Frost: Hit > Spell Damage > Crit in three of four (one swaps the last two); 9 Dec: Haste in two
-        # independent lists, after Crit in one and before it in the other.
+        # Fire and Arcane, five lists: Hit > Spell Damage > Crit in all; Haste above Intellect in the four
+        # that rank both. 24 Dec: Spell Piercing ranked by two - for Fire both right after Haste, for
+        # Arcane one before Haste and one after (an adjacent tie: the row stands where Fire's does).
+        "Arcane": {
+            "stats": list(_MAGE_STATS), "read": "24 Dec 2026",
+            "notes": SPELL_HIT + ", then spell damage, then crit, then haste and spell piercing - the two guides "
+                     "that rank spell piercing differ on which of those two leads - then intellect and spirit.",
+        },
+        "Fire": {
+            "stats": list(_MAGE_STATS), "read": "24 Dec 2026",
+            "notes": SPELL_HIT + ", then spell damage, then crit, then haste. Two guides rank spell piercing, both "
+                     "right after haste; intellect and spirit close the list.",
+        },
+        # Frost: Hit > Spell Damage > Crit in three of four (one swaps the last two); Haste in three
+        # lists (24 Dec), after Crit in two and before it in one. Spell Piercing in one list only.
         "Frost": {
-            "stats": ["Spell Hit", "Spell Damage", "Spell Crit", "Spell Haste", "Intellect", "Spirit"], "read": "9 Dec 2026",
+            "stats": ["Spell Hit", "Spell Damage", "Spell Crit", "Spell Haste", "Intellect", "Spirit"], "read": "24 Dec 2026",
             "notes": SPELL_HIT + ", then spell damage, then crit - one guide swaps those two - then haste, intellect and "
-                     "spirit. Two guides rank haste, one of them above crit.",
+                     "spirit. Three guides rank haste, one of them above crit.",
         },
     },
     "WARLOCK": {
         # Two lists identical to the last row; 9 Dec: two others move Hit to the front.
         "Demonology": {
-            "stats": ["Spell Damage", "Spell Hit", "Spell Crit", "Spell Haste", "Spell Piercing", "Intellect", "Spirit"], "read": "9 Dec 2026",
+            "stats": ["Spell Damage", "Spell Hit", "Spell Crit", "Spell Haste", "Spell Piercing", "Intellect", "Spirit"], "read": "24 Dec 2026",
             "notes": "Spell damage first, then spell hit, then crit, then haste, then spell piercing, intellect and "
                      "spirit. Two of the guides put hit ahead of spell damage until the hit bar is full.",
         },
         # 9 Dec: Hit above Crit in three of four lists (one author's own page moved it up); Hit first in two;
         # Crit against Haste 2-2.
         "Destruction": {
-            "stats": ["Spell Damage", "Spell Hit", "Spell Crit", "Spell Haste", "Spell Piercing", "Intellect", "Spirit"], "read": "9 Dec 2026",
+            "stats": ["Spell Damage", "Spell Hit", "Spell Crit", "Spell Haste", "Spell Piercing", "Intellect", "Spirit"], "read": "24 Dec 2026",
             "notes": "Spell damage first, then spell hit, then crit, then haste, then spell piercing, intellect and "
                      "spirit. Two guides put hit first, two put haste ahead of crit, and one ranks crit above hit.",
         },
@@ -261,16 +295,19 @@ SPECS = {
         # two that rank them.
         "Balance": {
             "stats": ["Spell Piercing", "Spell Hit", "Spell Crit", "Spell Haste", "Spell Damage", "Intellect", "Spirit"],
-            "read": "9 Dec 2026",
+            "read": "24 Dec 2026",
             "notes": "Spell piercing leads the guides that rank it, then spell hit up to the cap on the hit bar, then "
                      "crit, haste, spell damage, intellect and spirit. One guide places crit below spell damage, and "
                      "two give spell piercing and haste no place.",
         },
-        # Two lists identical; a third fits; the fourth, untouched since before launch, has crit second.
+        # Four lists: two identical, a third fits; the fourth (revised 13 Dec) now leads with Spirit.
+        # Healing Power first 3-1, Intellect second in three, Crit last in two of three. Haste is ranked
+        # by two, both right after Crit (so it was on 9 Dec too; added 24 Dec).
         "Restoration": {
-            "stats": ["Healing Power", "Intellect", "Spirit", "MP5", "Spell Crit"], "read": "9 Dec 2026",
-            "notes": "Healing power first, then intellect, then spirit, then MP5, then crit. One guide rates crit right "
-                     "after healing power and spirit above intellect.",
+            "stats": ["Healing Power", "Intellect", "Spirit", "MP5", "Spell Crit", "Spell Haste"], "read": "24 Dec 2026",
+            "notes": "Healing power first, then intellect, then spirit, then MP5, then crit, then haste, which two guides "
+                     "rank, both right after crit. One guide puts spirit first, ahead of healing power, and rates crit "
+                     "and haste above MP5 and intellect.",
         },
     },
 }

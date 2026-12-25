@@ -5294,6 +5294,7 @@ local function RefreshForever()
       Armor = function() local _, eff = safe(UnitArmor, "player"); return big(eff) end,
       Dodge = function() return p2(safe(GetDodgeChance)) end,
       Parry = function() return p2(safe(GetParryChance)) end,
+      Block = function() return p2(safe(GetBlockChance)) end,
       Defense = function()
         -- Forever's character sheet reads UnitDefenseSkill; the client has no UnitDefense
         local b, m = safe(UnitDefenseSkill or UnitDefense, "player")
