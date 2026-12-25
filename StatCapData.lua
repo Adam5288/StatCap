@@ -1705,29 +1705,30 @@ D.LINES = {
   },
 }
 -- The words of a "Chance on hit:" line's damage per language (ns.fvProcDamage), from the same four
--- clients' texts: after its number, for "every N sec", for stealing life, and for a heal or a shield.
+-- clients' texts: after its number, for "every N sec", for stealing life, and for a heal or a shield
+-- (never: Lua patterns, tried with a space in front of the text).
 D.PROC_WORDS = {
   deDE = {
     damage = { "(%d+) punkt%(e%) körperlichen schaden", "(%d+) punkt%(en%) %a*schaden", "(%d+) punkt%(e%) %a*schaden", "(%d+) körperlichen schaden", "(%d+) punkt%(e%) schaden", "(%d+) %a*schaden", "(%d+) schaden" },
-    never = { "heil", "absorbier" },
+    never = { "heil[^i]", "absorbier" },
     every = { "alle (%d+) sek" },
     steal = { "stiehlt (%d+) gesundheit von b", "ziel (%d+) punkt%(e%) leben%.", "ziel (%d+) leben%. verursach", "ziel (%d+) gesundheit%.", "ziel (%d+) leben%." },
   },
   frFR = {
     damage = { "(%d+) points de dégâts", "(%d+) points de dégâts", "(%d+)points de dégâts", "(%d+) dégâts" },
-    never = { "soign", "rend ", "absorb" },
+    never = { "soign", "rend %d", "absorb" },
     every = { "les (%d+) secondes", "toutes (%d+) sec", "toutes (%d+) s", "les (%d+) sec", "les (%d+) sec", "les (%d+) s", "les (%d+) s" },
     steal = { "vole (%d+) points de vie à", "vole (%d+) points de vie à" },
   },
   esES = {
     damage = { "(%d+) p%. de daño", "(%d+) de daño" },
-    never = { "sana", "cura", "absorbe" },
+    never = { "sana", "[^%a]cura", "absorbe" },
     every = { "cada (%d+) s" },
     steal = { "roba (%d+) p%. de salud al e", "roba (%d+) p%. de vida al ob", "roba (%d+) p%. de vida a un" },
   },
   esMX = {
     damage = { "(%d+) p%. más de daño", "(%d+) p%. del daño", "(%d+) p%. de daño", "(%d+) p%. daño", "(%d+) de daño" },
-    never = { "sana", "cura", "absorbe" },
+    never = { "sana", "[^%a]cura", "absorbe" },
     every = { "cada (%d+) s" },
     steal = { "roba (%d+) p%. de vida al ob", "roba (%d+) p%. de vida de un" },
   },
@@ -1746,18 +1747,18 @@ D.PROC_WORDS = {
   zhCN = {
     damage = { "(%d+)点神圣火焰伤害", "(%d+)点神圣风暴伤害", "(%d+)点冰霜伤害", "(%d+)点奥术伤害", "(%d+)点暗影伤害", "(%d+)点火焰伤害", "(%d+)点物理伤害", "(%d+)点神圣伤害", "(%d+)点自然伤害", "(%d+)点伤害" },
     never = { "治疗", "恢复", "吸收" },
-    every = { "d内每(%d+)秒对施法者周围", "每(%d+)秒对施法者身边半径", "使目标每(%d+)秒毒发一次", "每(%d+)秒对施法者周围", "每(%d+)秒对它们造成", "每(%d+)秒对敌人造成", "每(%d+)秒对目标造成", "每(%d+)秒将目标的", "每(%d+)秒造成" },
-    steal = { "目标敌人身上偷取(%d+)点生命值", "从敌人身上吸取(%d+)点生命值", "从目标身上偷取(%d+)点生命值", "从目标身上吸取(%d+)点生命值", "吸取目标敌人的(%d+)点生命值", "x名敌人的(%d+)点生命", "吸取敌人(%d+)点生命值" },
+    every = { "每(%d+)秒对施法者身边半径", "使目标每(%d+)秒毒发一次", "每(%d+)秒对施法者周围", "每(%d+)秒对它们造成", "每(%d+)秒对敌人造成", "每(%d+)秒对目标造成", "每(%d+)秒将目标的", "每(%d+)秒造成" },
+    steal = { "目标敌人身上偷取(%d+)点生命值", "从敌人身上吸取(%d+)点生命值", "从目标身上偷取(%d+)点生命值", "从目标身上吸取(%d+)点生命值", "吸取目标敌人的(%d+)点生命值", "吸取敌人(%d+)点生命值" },
   },
   zhTW = {
     damage = { "(%d+)點神聖之火傷害", "(%d+)自然 點傷害", "(%d+)點冰霜傷害", "(%d+)點暗影傷害", "(%d+)點火焰傷害", "(%d+)點物理傷害", "(%d+)點神聖傷害", "(%d+)點秘法傷害", "(%d+)點聖颶傷害", "(%d+)點自然傷害", "(%d+)點傷害" },
     never = { "治療", "恢復", "吸收" },
     every = { "每(%d+)秒對施法者身邊半徑", "使目標每(%d+)秒毒發一次", "吸取目標和每(%d+)秒造成", "每(%d+)秒對他們造成", "每(%d+)秒對它們造成", "每(%d+)秒對敵人造成", "每(%d+)秒對目標造成", "每(%d+)秒吸取目標", "每(%d+)秒將目標的", "每(%d+)秒對其造成", "每(%d+)秒受到", "每(%d+)秒造成" },
-    steal = { "目標敵人身上偷取(%d+)點的生命力", "x個敵人身上偷取(%d+)點生命力", "偷取敵方目標(%d+)點生命力", "偷取目標敵人(%d+)點生命力", "吸取目標敵人(%d+)點生命力", "從敵人身上吸取(%d+)點生命", "吸取目標敵人(%d+)點生命", "吸取敵人(%d+)點生命力" },
+    steal = { "目標敵人身上偷取(%d+)點的生命力", "偷取敵方目標(%d+)點生命力", "偷取目標敵人(%d+)點生命力", "吸取目標敵人(%d+)點生命力", "從敵人身上吸取(%d+)點生命", "吸取目標敵人(%d+)點生命", "吸取敵人(%d+)點生命力" },
   },
   ptBR = {
     damage = { "(%d+) de dano" },
-    never = { "cura", "absorve" },
+    never = { "[^%a]cura", "absorve" },
     every = { "cada (%d+) s", "cada (%d+) s" },
     steal = { "rouba (%d+) pontos de vida d", "rouba (%d+) de vida de até" },
   },

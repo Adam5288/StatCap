@@ -744,10 +744,13 @@ SKILLS = {"two-handed swords": 8, "two-handed axes": 1, "two-handed maces": 5, "
 # "7 points de dégâts", "7 p. de daño", "7 ед. урона", "7의 자연 피해", "7点自然伤害", "7 de dano")
 DAMAGE_WORDS = {"deDE": ["schaden"], "frFR": ["dégâts"], "esES": ["daño"], "esMX": ["daño"], "ruRU": ["урона"],
                 "koKR": ["피해"], "zhCN": ["伤害"], "zhTW": ["傷害"], "ptBR": ["dano"]}
-# its words for a heal and for damage taken up by a shield: such a line is no damage (English: "heal", "absorb")
-NEVER_WORDS = {"deDE": ["heil", "absorbier"], "frFR": ["soign", "rend ", "absorb"], "esES": ["sana", "cura", "absorbe"],
-               "esMX": ["sana", "cura", "absorbe"], "ruRU": ["исцел", "восстанавл", "поглощ"], "koKR": ["치유", "회복", "피해를 흡수"],
-               "zhCN": ["治疗", "恢复", "吸收"], "zhTW": ["治療", "恢復", "吸收"], "ptBR": ["cura", "absorve"]}
+# its words for a heal and for damage taken up by a shield: such a line is no damage (English: "heal", "absorb").
+# Lua patterns, tried on the text with a space in front (ns.fvProcDamage), so a word can ask for its own start.
+# 25 Dec 2026, read against every chance-on-hit text of the four clients: "heil" was also "Heiligschaden" (18
+# texts read as no damage), "cura" also "oscura" (19), and "rend " also "rend la cible ..." (17 of its 30).
+NEVER_WORDS = {"deDE": ["heil[^i]", "absorbier"], "frFR": ["soign", "rend %d", "absorb"], "esES": ["sana", "[^%a]cura", "absorbe"],
+               "esMX": ["sana", "[^%a]cura", "absorbe"], "ruRU": ["исцел", "восстанавл", "поглощ"], "koKR": ["치유", "회복", "피해를 흡수"],
+               "zhCN": ["治疗", "恢复", "吸收"], "zhTW": ["治療", "恢復", "吸收"], "ptBR": ["[^%a]cura", "absorve"]}
 PLURAL = re.compile(r"\$l[^:;]*:([^;]*);")            # "$lpoint:points;" -> the plural, as a tooltip mostly writes it
 EN_DOT = re.compile(r"\$s1 \w* ?damage every \$t1 sec")
 EN_ONE = re.compile(r"\$s1 \w* ?damage")

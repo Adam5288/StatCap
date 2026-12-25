@@ -67,7 +67,8 @@ TREES = {
 # name and no site name: the notes are read by players.
 #
 # How each order was put together (per-source orders: forever_guides/2026-11-05/<class>.json, and
-# for the lists marked "read": "24 Dec 2026" forever_guides/2026-12-09/SUMMARY.md):
+# for 9 Dec 2026 forever_guides/2026-12-09/SUMMARY.md, and for the lists marked "read": "24 Dec 2026"
+# forever_guides/2026-12-24/harvest.json and SUMMARY.md):
 # only level-60 ranked lists count; a stat is a row when at least two of them rank it; the
 # order is the one most of them agree on, and where they split the note says so. Weapon
 # damage is no row (the engine counts it for melee and hunters by itself). A stat one list

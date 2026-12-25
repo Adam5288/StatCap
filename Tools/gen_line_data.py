@@ -451,6 +451,12 @@ def proc_words():
         sets.append((name, {"procs": {loc: {i: descs[loc].get(i, "") for i in sorted(ids) if descs["enUS"].get(i)} for loc in G.ALL},
                             "skills": {loc: {} for loc in G.ALL}}))
     tables = G.proc_tables([d for _, d in sets])
+    # a wording that opens with a letter left over from a "$d" or "$x1" in front of it ("d内每(%d+)秒") is in
+    # no tooltip: the game writes a number there
+    stray = re.compile(r"^[a-z][^\x00-\x7f]")
+    for t in tables.values():
+        for key in ("every", "steal"):
+            t[key] = [p for p in t[key] if not stray.match(p)]
     read, bad = G.check_proc_tables(sets, tables)
     return tables, read, bad
 
@@ -486,7 +492,8 @@ def make():
         b.append("  },")
     b += ["}",
           "-- The words of a \"Chance on hit:\" line's damage per language (ns.fvProcDamage), from the same four",
-          "-- clients' texts: after its number, for \"every N sec\", for stealing life, and for a heal or a shield.",
+          "-- clients' texts: after its number, for \"every N sec\", for stealing life, and for a heal or a shield",
+          "-- (never: Lua patterns, tried with a space in front of the text).",
           "D.PROC_WORDS = {"]
     for loc in LOCALES:
         t = words[loc]

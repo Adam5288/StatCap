@@ -202,7 +202,9 @@ ns.fxProcRead = function(low)
   w = type(w) == "string" and w ~= "" and ns.lower(w) or nil
   local hit = low:match("^chance on hit:(.*)") or (w and low:sub(1, #w) == w and low:sub(#w + 1)) or nil
   if not hit then return false end
-  if (ns.fvProcDamage(hit) or 0) > 0 then return true end
+  -- damage read by the English reader is read; damage the language's word list gave counts in
+  -- the number but leaves the line unread (ns.fvProcLoc)
+  if (ns.fvProcDamage(hit) or 0) > 0 and not ns.fvProcLoc then return true end
   local buff, extra = ns.fvProcBuff(hit)
   return (type(buff) == "table" and next(buff) ~= nil) or (extra ~= nil and extra ~= false)
 end
@@ -1125,7 +1127,7 @@ ns.locSetup = function()
   local a, b = total:find("%s", 1, true)
   ns.locCdAny = a and ("^(.*)" .. ns.locEsc(total:sub(1, a - 1)) .. "(.-)" .. ns.locEsc(total:sub(b + 1)) .. "%s*$") or nil
   ns.locCdForms, ns.locUnits = forms, units
-  -- a number of seconds, as the game writes one in a spell text ("%d sek.", "%d s", "%dç§’")
+  -- a number of seconds, as the game writes one in a spell text ("%d sek.", "%d s", "%d秒")
   local sec = G("INT_SPELL_DURATION_SEC") or ""
   a, b = sec:find("%d", 1, true)
   if a then
@@ -4490,6 +4492,8 @@ do
     local pwAll = D.PROC_WORDS and D.PROC_WORDS[(rawget(_G, "GetLocale") and GetLocale()) or ""]
     if pwAll then ns.fvProcWords = pwAll end
     D.PROC_WORDS = nil
+    -- retail reads no effect line by its words and never asks for the lines' table (ns.locSetup)
+    if RETAIL and not FOREVER then D.LINES = nil end
     -- A chance may be written with a decimal: Forever says "by 1.0%" where Classic Era says
     -- "by 1%" (seen 19 Dec 2026 - the whole-number pattern read nothing, and a chest with 1%
     -- hit scored as if it had none). Every line reads both, with a point or a comma.
@@ -4511,6 +4515,10 @@ do
   -- its health evenly, so it is below 25% for a quarter of the fight - an estimate.
   ns.FV_RANGE = { " to ", " bis ", " à ", " a ", " до ", "~", "到", "至", " %- ", "%-" }
   ns.fvProcDamage = function(t)
+    -- ns.fvProcLoc: did the client language's word list give part of the sum? Such a reading
+    -- counts, but it is no proof that the line was read whole (the lists read 439 of 9333 texts
+    -- differently from English, 25 Dec 2026), so it never allows the grey "Not an upgrade".
+    ns.fvProcLoc = false
     local more, below = t:match("(%d+)%% increased damage to targets below (%d+)%% health")
     more = more and (1 + tonumber(more) / 100 * math.min(1, tonumber(below) / 100)) or 1
     t = t:gsub("health", "")
@@ -4534,8 +4542,12 @@ do
     -- the line, the one number left over is how long it lasts, and the damage counts once a
     -- tick; a line that steals life. The English steps above read nothing in such a text.
     local pw = ns.fvProcWords
-    for _, word in ipairs(pw and pw.never or {}) do      -- a heal or a shield, as in English above
-      if t:find(word, 1, true) then return sum * more end
+    -- a heal or a shield, as in English above. The words are Lua patterns and the text gets a
+    -- space in front, so a word can ask for its own start ("[^%a]cura" is no part of "oscura",
+    -- "heil[^i]" none of "heiligschaden").
+    local tn = pw and pw.never and (" " .. t)
+    for _, word in ipairs(pw and pw.never or {}) do
+      if tn:find(word) then return sum * more end
     end
     if pw then
       local every
@@ -4561,9 +4573,10 @@ do
         if #others == 1 and math.floor(others[1] / every) >= 1 then ticks = math.floor(others[1] / every) end
       end
       for _, n in ipairs(amounts) do sum = sum + n * ticks end
+      if #amounts > 0 then ns.fvProcLoc = true end
       for _, p in ipairs(pw.steal or {}) do
         local n = tonumber(t:match(p))
-        if n then sum = sum + n; break end
+        if n then sum = sum + n; ns.fvProcLoc = true; break end
       end
     end
     return sum * more
@@ -4685,13 +4698,18 @@ do
           local fx = ns.fxLine and link and ns.fxLine(low)
           local was = fx and ns.fxSum(out)
           -- what a "Use:" line gives for a while, as its average (ns.fvWhile)
-          for name, v in pairs(ns.fvWhile(low) or {}) do out["Proc " .. name] = (out["Proc " .. name] or 0) + v end
+          local awhile = ns.fvWhile(low)
+          for name, v in pairs(awhile or {}) do out["Proc " .. name] = (out["Proc " .. name] or 0) + v end
           local pr = ns.fvProc
           local hit = (pr and pr ~= "" and low:sub(1, #pr) == pr and low:sub(#pr + 1))
             or low:match("^chance on hit:(.*)")
           if hit then
             local d = ns.fvProcDamage(hit)
-            if d > 0 then out.proc = (out.proc or 0) + d end
+            if d > 0 then
+              out.proc = (out.proc or 0) + d
+              -- counted, but read through the language's word list: no grey line on its word
+              if ns.fvProcLoc and link and ns.fxUnread then ns.fxUnread[link] = true end
+            end
             local buff, extra = ns.fvProcBuff(hit)
             for name, v in pairs(buff or {}) do out["Proc " .. name] = (out["Proc " .. name] or 0) + v end
             if extra then out.extra = (out.extra or 0) + extra end
@@ -4720,7 +4738,11 @@ do
             local n = tonumber(low:match("increased " .. sk[1] .. " %+(%d+)"))
             if n then out["Weapon Skill " .. sk[2]] = (out["Weapon Skill " .. sk[2]] or 0) + n; break end
           end
-          for _, p in ipairs(FALLBACK) do
+          -- A line read as "for a while" is no lasting stat as well: the English lines below read
+          -- anywhere in a line, and a "Use: Increases damage and healing done by magical spells
+          -- and effects by up to 175 for 15 sec." counted its 175 in full on top of its average
+          -- (English only: the other languages' lines are anchored) until 25 Dec 2026.
+          for _, p in ipairs(awhile and {} or FALLBACK) do
             local n = tonumber(low:match(p[1]))
             if n then
               if p[2] == "both" then

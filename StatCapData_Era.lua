@@ -378,7 +378,7 @@ E.TIP_LINES = {
     },
     proc = {
       damage = { "(%d+) punkt%(e%) körperlichen schaden", "(%d+) punkt%(en%) %a*schaden", "(%d+) punkt%(e%) %a*schaden", "(%d+) körperlichen schaden", "(%d+) punkt%(e%) schaden", "(%d+) %a*schaden", "(%d+) schaden" },
-      never = { "heil", "absorbier" },
+      never = { "heil[^i]", "absorbier" },
       every = { "alle (%d+) sek" },
       steal = { "stiehlt (%d+) gesundheit von b", "ziel (%d+) punkt%(e%) leben%.", "ziel (%d+) leben%. verursach", "ziel (%d+) gesundheit%.", "ziel (%d+) leben%." },
     },
@@ -482,7 +482,7 @@ E.TIP_LINES = {
     },
     proc = {
       damage = { "(%d+) points de dégâts", "(%d+) points de dégâts", "(%d+)points de dégâts", "(%d+) dégâts" },
-      never = { "soign", "rend ", "absorb" },
+      never = { "soign", "rend %d", "absorb" },
       every = { "les (%d+) secondes", "toutes (%d+) sec", "les (%d+) sec", "les (%d+) sec", "les (%d+) s" },
       steal = { "vole (%d+) points de vie à", "vole (%d+) points de vie à" },
     },
@@ -578,7 +578,7 @@ E.TIP_LINES = {
     },
     proc = {
       damage = { "(%d+) p%. de daño", "(%d+) de daño" },
-      never = { "sana", "cura", "absorbe" },
+      never = { "sana", "[^%a]cura", "absorbe" },
       every = { "cada (%d+) s" },
       steal = { "roba (%d+) p%. de salud al e", "roba (%d+) p%. de vida al ob", "roba (%d+) p%. de vida a un" },
     },
@@ -675,7 +675,7 @@ E.TIP_LINES = {
     },
     proc = {
       damage = { "(%d+) p%. más de daño", "(%d+) p%. del daño", "(%d+) p%. de daño", "(%d+) p%. daño", "(%d+) de daño" },
-      never = { "sana", "cura", "absorbe" },
+      never = { "sana", "[^%a]cura", "absorbe" },
       every = { "cada (%d+) s" },
       steal = { "roba (%d+) p%. de vida al ob", "roba (%d+) p%. de vida de un" },
     },
@@ -1157,7 +1157,7 @@ E.TIP_LINES = {
     },
     proc = {
       damage = { "(%d+) de dano" },
-      never = { "cura", "absorve" },
+      never = { "[^%a]cura", "absorve" },
       every = { "cada (%d+) s", "cada (%d+) s" },
       steal = { "rouba (%d+) pontos de vida d", "rouba (%d+) de vida de até" },
     },
