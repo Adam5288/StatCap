@@ -2993,7 +2993,7 @@ local function BuildGemPopup()
 
   p:Hide()
   UI.gemPopup = p
-  p:SetScale(StatCapDB.scale or 1)
+  p:SetScale(StatCapDB.shownScale or StatCapDB.scale or 1)
 end
 
 local function RefreshGems(role, belowHitCap, spec, showCheap)
@@ -3168,7 +3168,7 @@ local function BuildEnchantPopup()
   end
   p:Hide()
   UI.enchPopup = p
-  p:SetScale(StatCapDB.scale or 1)
+  p:SetScale(StatCapDB.shownScale or StatCapDB.scale or 1)
 end
 
 local function RefreshEnchants(role, spec)
@@ -3238,7 +3238,7 @@ local function BuildNotesPopup()
   p.body = body
   p:Hide()
   UI.notesPopup = p
-  p:SetScale(StatCapDB.scale or 1)
+  p:SetScale(StatCapDB.shownScale or StatCapDB.scale or 1)
 end
 
 local function RefreshNotes(spec)
@@ -3355,16 +3355,21 @@ end
 -- grows taller than the screen.
 ns.SCALE_MIN, ns.SCALE_MAX = 0.8, 2
 ns.SCALES = { 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2 }          -- the settings menu's steps
+-- StatCapDB.scale is the size that was asked for, StatCapDB.shownScale the one the window has: the same,
+-- until the panel grows (two more upgrades in the bags) and would no longer fit the screen. It is
+-- then shown as big as it fits, and grows back with the room.
 -- left, top: where the corner is to stand on the screen, when it is not where it stands now.
-ns.SetScale = function(s, toLeft, toTop)
+ns.FitScale = function(toLeft, toTop)
   local f = UI.frame
-  if not f then StatCapDB.scale = s; return end
-  local old, screen = f:GetScale() or 1, UIParent:GetHeight()
-  local high = f:GetHeight()
-  if screen and high and high > 0 then s = math.min(s, screen / high) end
-  s = math.floor(math.max(ns.SCALE_MIN, math.min(ns.SCALE_MAX, s)) * 100 + 0.5) / 100
-  StatCapDB.scale = s
+  if not f or (UI.grip and UI.grip.from) then return end      -- not under a drag
+  local old, screen, high = f:GetScale() or 1, UIParent:GetHeight(), f:GetHeight()
+  local s = StatCapDB.scale or 1
+  if screen and screen > 0 and high and high > 0 and high * s > screen then
+    s = math.max(0.5, math.floor(screen / high * 100) / 100)
+  end
+  if math.abs(s - old) < 0.002 and not toLeft then return end
   local left, top = f:GetLeft(), f:GetTop()
+  StatCapDB.shownScale = s
   f:SetScale(s)
   if left and top and screen then
     -- a frame's offsets are counted in its own scale
@@ -3376,6 +3381,10 @@ ns.SetScale = function(s, toLeft, toTop)
   for _, p in ipairs({ UI.gemPopup or false, UI.enchPopup or false, UI.notesPopup or false }) do
     if p then p:SetScale(s) end
   end
+end
+ns.SetScale = function(s, toLeft, toTop)
+  StatCapDB.scale = math.floor(math.max(ns.SCALE_MIN, math.min(ns.SCALE_MAX, s)) * 100 + 0.5) / 100
+  ns.FitScale(toLeft, toTop)
 end
 -- The corner at the bottom right: drag it to make the window bigger or smaller, right-click it
 -- for the size it came with.
@@ -3467,7 +3476,7 @@ local function BuildUI()
   f:SetBackdropBorderColor(0.35, 0.30, 0.10, 1)
   f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
   f:SetClampedToScreen(true)
-  f:SetScale(StatCapDB.scale or 1)
+  f:SetScale(StatCapDB.shownScale or StatCapDB.scale or 1)   -- its place was saved at this size
   -- Without this the window interleaves with another addon's window it lies
   -- over. Click, open or drag it and it takes the top, as the popups do.
   f:SetToplevel(true)
@@ -3670,20 +3679,27 @@ end
 -- talent may not be there yet, and the line says "your strikes".
 ns.WHY_STRIKE = { ["WARRIOR/Arms"] = "Mortal Strike", ["ROGUE/Combat"] = "Sinister Strike",
   ["SHAMAN/Enhancement"] = "Stormstrike" }
-ns.WHY_NAME = { Gems = "from its sockets", ["Armor Pen"] = "Armor Penetration" }
+ns.WHY_NAME = { Gems = "socket stats", ["Armor Pen"] = "Armor Penetration" }
 -- Caster stats on a weapon a warrior, rogue or hunter swings: counted a tenth, never a reason.
 ns.WHY_CASTER = { ["Spell Damage"] = true, ["Healing Power"] = true, ["Spell Power"] = true, Healing = true,
   ["Spell Hit"] = true, ["Spell Crit"] = true, ["Spell Haste"] = true, ["Spell Piercing"] = true, MP5 = true }
--- Is the new weapon the one with more damage per second? nil when that cannot be told (two
--- weapons come off, or a damage per second is not known).
-ns.WhyDps = function(link, vs)
-  local new = getWeaponDPS(link)
+-- Is the new weapon the one with more damage per second, and does it swing slower? Each nil when it
+-- cannot be told (two weapons come off, or the tooltip did not say).
+ns.WhySwing = function(link, vs)
+  local function speed(l)
+    local x = ns.wxSeen[l]
+    if x and x.speed then return x.speed end
+    local st = ns.fvSd and ns.ForeverItemStats and ns.ForeverItemStats(l)
+    return st and st.speed
+  end
   for _, slot in ipairs({ 16, 17, 18 }) do
     local worn = GetInventoryItemLink("player", slot)
     if worn and vs and GetItemInfo(worn) == vs then
-      local old = getWeaponDPS(worn)
-      if new and old and new ~= old then return new > old end
-      return nil
+      local new, old, a, b = getWeaponDPS(link), getWeaponDPS(worn), speed(link), speed(worn)
+      local more, slower
+      if new and old and new ~= old then more = new > old end
+      if a and b and a ~= b then slower = a > b end
+      return more, slower
     end
   end
 end
@@ -3698,12 +3714,13 @@ ns.WhyLines = function(r, link, class, specKey, level)
   if not why.vs then say(true, "You have nothing in that slot.") end
   local function weapon(up, row)
     if row[1] == "Chance on hit" then
-      say(up, up and "Its chance on hit, about one proc a minute." or "You lose the chance on hit you have now.")
+      say(up, up and "Its chance on hit, about one proc a minute." or "Less from chance on hit.")
       return
     end
-    -- the damage moved the other way than the damage per second: the swing's speed did it
-    local more = ns.WhyDps(link, why.vs)
-    if more ~= nil and more ~= up then
+    -- the damage did not move the way the damage per second did: the swing's speed did it, where
+    -- the speed did move that way (each kind of weapon has a usual speed of its own)
+    local more, slower = ns.WhySwing(link, why.vs)
+    if more ~= up and slower == up then
       local strike = (level or 0) >= 40 and ns.WHY_STRIKE[specKey or ""]
       say(up, (up and "Slower swing: " or "Faster swing: ") .. (strike and (strike .. " hits ") or "your strikes hit ")
         .. (up and "harder." or "softer."))
@@ -3718,7 +3735,10 @@ ns.WhyLines = function(r, link, class, specKey, level)
         if row[1] == "Weapon damage" or row[1] == "Chance on hit" then weapon(up, row)
         elseif #stats[up] < 3 then
           if not at then say(up, ""); at = #out end      -- keeps the stats' place among the lines
-          table.insert(stats[up], ns.WHY_NAME[row[1]] or row[1])
+          local name = ns.WHY_NAME[row[1]] or (row[1]:match("^Weapon Skill")) or row[1]
+          local twice
+          for _, n in ipairs(stats[up]) do twice = twice or n == name end
+          if not twice then table.insert(stats[up], name) end
         end
       end
     end
@@ -4364,6 +4384,7 @@ local function RefreshRetail()
   -- window keeps ONE size no matter which class/spec/context you toggle to.
   if UI.BagUpgrades then y = UI.BagUpgrades(y) end
   UI.frame:SetHeight(math.max(-y + PAD, 430))
+  ns.FitScale()
 end
 
 ------------------------------------------------------------------------
@@ -5203,7 +5224,7 @@ do
       -- withheld in a fight: the last one read; never read yet: about what a leveling character has
       local ap = b and (num(b) + num(desecret(plus)) + num(desecret(minus))) or (ns.fvAp and ns.fvAp[sd.attack]) or 9 * level
       if b then ns.fvAp = ns.fvAp or {}; ns.fvAp[sd.attack] = ap end
-      local dps = ap / 14
+      local dps = 0                                                 -- the weapon's; attack power beside it
       local _, class = UnitClass("player")
       if class == "DRUID" then dps = dps + 0.9 * level              -- a form's own claws: about 55 at level 60
       else
@@ -5213,7 +5234,8 @@ do
         end
       end
       local per = ((ns.ERA and ranged) and DPS_BUDGET_ERA_RANGED or DPS_BUDGET) * math.max(w.Strength or 0.1, w.Agility or 0.1)
-      local pts = 0.01 * dps * per
+      -- attack power at its own price: Era prices a bow's damage lower than the rest
+      local pts = 0.01 * (dps * per + ap / 14 * DPS_BUDGET * math.max(w.Strength or 0.1, w.Agility or 0.1))
       one.Hit, one.Crit, one.Expertise, one.Haste = pts, pts, pts, pts * 0.6
     end
     ns.fvOne = one
@@ -5905,6 +5927,7 @@ local function RefreshForever()
   if UI.OwnResetRow then y = UI.OwnResetRow(y) end
   if UI.BagUpgrades then y = UI.BagUpgrades(y) end
   UI.frame:SetHeight(math.max(-y + PAD, 300))
+  ns.FitScale()
 end
 
 ------------------------------------------------------------------------
@@ -6568,6 +6591,7 @@ UI.RefreshMists = function()
   if UI.OwnResetRow then y = UI.OwnResetRow(y) end
   if UI.BagUpgrades then y = UI.BagUpgrades(y) end
   UI.frame:SetHeight(math.max(-y + PAD, 300))
+  ns.FitScale()
 end
 
 ------------------------------------------------------------------------
@@ -7003,6 +7027,7 @@ UI.RefreshEra = function()
   end
   if UI.BagUpgrades then y = UI.BagUpgrades(y) end
   UI.frame:SetHeight(math.max(-y + PAD, 300))
+  ns.FitScale()
 end
 
 ------------------------------------------------------------------------
@@ -7178,6 +7203,7 @@ function Refresh()
   -- window keeps ONE size no matter which class/spec/context you toggle to.
   if UI.BagUpgrades then y = UI.BagUpgrades(y) end
   UI.frame:SetHeight(math.max(-y + PAD, 430))
+  ns.FitScale()
 end
 
 ------------------------------------------------------------------------
