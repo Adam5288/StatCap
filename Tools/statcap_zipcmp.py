@@ -4,8 +4,7 @@
     python Tools/statcap_zipcmp.py v1.3.3 <folder with zips>
 
 Each file in a zip must equal the tag's file, and each file the package needs must be in the zip. Two differences are
-the packager's own and are passed over: line endings, and the BOM it strips off a TOC. The Forever zip carries
-StatCap_Forever.toc and StatCoach_Forever.toc under their plain names. Exit code 1 when any zip differs.
+the packager's own and are passed over: line endings, and the BOM it strips off a TOC. Exit code 1 when any zip differs.
 """
 import glob
 import os
@@ -35,7 +34,6 @@ def norm(name, data):
 
 def compare(tag, path):
     """(number of files, the versions its TOCs name, [what differs]) for one zip."""
-    forever = "-forever-" in os.path.basename(path).lower()
     bad, versions = [], set()
     with zipfile.ZipFile(path) as zf:
         names = [n for n in zf.namelist() if not n.endswith("/")]
@@ -43,8 +41,6 @@ def compare(tag, path):
             data = norm(name, zf.read(name))
             # StatCap/x is the repo's x; StatCoach/x is the repo's StatCoach/x
             rel = name[len("StatCap/"):] if name.startswith("StatCap/") else name
-            if forever and rel.endswith(".toc"):
-                rel = rel[:-4] + "_Forever.toc"
             want = tag_file(tag, rel)
             if want is None:
                 bad.append(name + " is not in the tag")

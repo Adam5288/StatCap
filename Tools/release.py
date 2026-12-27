@@ -8,21 +8,21 @@
     python Tools/release.py --check                  step 4 on the tree as it is; changes nothing
 
 Steps, each stopping the run at the first failure (and saying what is already done):
-  1. X.Y.Z is newer than the TOCs' version and has no tag. A real run also needs branch main, no untracked files, and
+  1. X.Y.Z is newer than the TOC's version and has no tag. A real run also needs branch main, no untracked files, and
      an origin that is not ahead.
   2. "# StatCap X.Y.Z" with its date line heads CHANGELOG.md (--silent: release_notes.py writes it)
-  3. the version in the five StatCap TOCs, the StatCoach TOCs (make_stub.py) and CoachProbe/test_statcap_rename.py
-  4. the controls: Lua syntax, TOC versions, make_stub.py --check, sync_clients.py --check, the notes for five flavors,
-     the eight test suites
+  3. the version in StatCap.toc, StatCoach.toc (make_stub.py) and CoachProbe/test_statcap_rename.py
+  4. the controls: Lua syntax, the TOC's version, make_stub.py --check, sync_clients.py --check, the notes, the eight
+     test suites
   5. commit every tracked change, tag vX.Y.Z, push main and the tag
-  6. five dry runs of the Release workflow; every zip must equal the tag (statcap_zipcmp.py)
-  7. publish the five flavors, one at a time
-  8. the GitHub release holds five zips, equal to the tag, and release.json; the store pages are for a person to check
-  9. archive the zips and the changelog section; install the tag into the game clients that have StatCap
+  6. a dry run of the Release workflow; its zip must equal the tag (statcap_zipcmp.py)
+  7. publish: one package for every client
+  8. the GitHub release holds the zip, equal to the tag, and release.json; the store pages are for a person to check
+  9. archive the zip and the changelog section; install the tag into the game clients that have StatCap
 
 --resume with the tag already made goes straight to step 5 and works from the tag, not from the tree. What was
 published is kept in .git/statcap-release-X.Y.Z.json. A publish run that failed is never started again by itself:
-CurseForge may already hold the file. Finish that flavor by hand, then: --resume --published <flavor>[,<flavor>].
+CurseForge may already hold the file. Finish it by hand, then: --resume --published.
 
 If origin is not StatCap's GitHub repo (a rehearsal in a clone), the run stops after step 5. The test suites and the
 archive are found from the repo's place: <Addons>/StatCap/Kode, next to <Addons>/00 ...
@@ -53,8 +53,6 @@ NOTES = os.path.join(ROOT, "RELEASE_NOTES.md")
 REPO = "Adam5288/StatCap"
 WOW = r"C:\Program Files (x86)\World of Warcraft"
 
-# in publishing order; the label is the one in the zip's name
-FLAVORS = [("retail", "Retail"), ("forever", "Forever"), ("tbc", "TBC"), ("era", "Era"), ("mists", "Mists")]
 CLIENTS = [("retail", "_retail_"), ("tbc", "_anniversary_"), ("era", "_classic_era_"), ("forever", "_forever_")]
 SUITES = ["test_forever.py", "test_era.py", "test_locale.py", "test_badges.py", "test_mists.py",
           "test_statcap_rename.py", "test_whole.py", "test_calib.py"]
@@ -123,15 +121,15 @@ def vtuple(v):
 
 
 def toc_versions():
-    """{TOC name: version} of the five StatCap TOCs."""
+    """{"StatCap.toc": version}; one TOC serves every client."""
     out = {}
     for path in sorted(glob.glob(os.path.join(glob.escape(ROOT), "StatCap*.toc"))):
         m = re.search(rb"^## Version:[ \t]*(\d+\.\d+\.\d+)[ \t]*\r?$", read(path), re.M)
         if not m:
             fail("%s has no '## Version: X.Y.Z' line" % os.path.basename(path))
         out[os.path.basename(path)] = m.group(1).decode()
-    if len(out) != 5:
-        fail("expected five StatCap TOCs, found %d" % len(out))
+    if list(out) != ["StatCap.toc"]:
+        fail("expected StatCap.toc alone, found %s" % ", ".join(out))
     return out
 
 
@@ -241,8 +239,8 @@ def set_version(v):
     if new_test != test:
         write(RENAME_TEST, new_test)
         DONE.append("test_statcap_rename.py says %s" % v)
-    step(3, "%s in %s" % (v, "5 TOCs, the StatCoach TOCs and test_statcap_rename.py" if changed else
-                          "the TOCs already"))
+    step(3, "%s in %s" % (v, "the TOC, the StatCoach TOC and test_statcap_rename.py" if changed else
+                          "the TOC already"))
 
 
 def lua_syntax():
@@ -277,12 +275,11 @@ def controls(v):
     if wrong:
         fail("the TOCs are not all at %s: %s" % (v, ", ".join(wrong)))
     tool("make_stub.py", "--check")
-    packed = re.findall(r"^(\w+)\s+StatCap\S*\.toc\s+v(\S+)", tool("sync_clients.py", "--check"), re.M)
-    if sorted(packed) != sorted((f, v) for f, _ in FLAVORS):
-        fail("sync_clients.py --check did not build five packages at %s: %s" % (v, packed))
+    packed = re.findall(r"^StatCap\.toc\s+v(\S+)", tool("sync_clients.py", "--check"), re.M)
+    if packed != [v]:
+        fail("sync_clients.py --check did not build the package at %s: %s" % (v, packed))
     try:
-        for flavor, _ in FLAVORS:
-            tool("release_notes.py", v, flavor)
+        tool("release_notes.py", v)
     finally:
         if os.path.exists(NOTES):
             os.remove(NOTES)
@@ -290,7 +287,7 @@ def controls(v):
         bad = [r for r in pool.map(run_suite, SUITES) if r]
     if bad:
         fail("%d of %d test suites failed\n%s" % (len(bad), len(SUITES), "\n".join(bad)))
-    step(4, "controls green: %d Lua files, 5 TOCs, StatCoach TOCs, 5 packages, 5 notes, %d suites (%.0f s)"
+    step(4, "controls green: %d Lua files, the TOCs, the package, the notes, %d suites (%.0f s)"
          % (n, len(SUITES), time.time() - t0))
 
 
@@ -346,12 +343,12 @@ def gh_run_ids():
     return {r["databaseId"] for r in gh_json("run", "list", "--workflow", "Release", "-L", "30", "--json", "databaseId")}
 
 
-def gh_start(v, flavor, publish):
+def gh_start(v, publish):
     """Start one workflow run and return its id. gh does not name the new run, so it is the one that was not there."""
     before = gh_run_ids()
-    run(["gh", "workflow", "run", "Release", "-R", REPO, "-f", "tag=v" + v, "-f", "flavor=" + flavor,
-         "-f", "publish=" + ("true" if publish else "false")], "gh workflow run (%s)" % flavor)
-    DONE.append("%s started: %s" % ("publish" if publish else "dry run", flavor))
+    run(["gh", "workflow", "run", "Release", "-R", REPO, "-f", "tag=v" + v,
+         "-f", "publish=" + ("true" if publish else "false")], "gh workflow run")
+    DONE.append("%s started" % ("publish" if publish else "dry run"))
     for _ in range(40):
         time.sleep(3)
         new = gh_run_ids() - before
@@ -359,7 +356,7 @@ def gh_start(v, flavor, publish):
             fail("two Release runs appeared at once, is another release going? %s" % sorted(new))
         if new:
             return new.pop()
-    fail("the %s run did not show within two minutes: gh run list -R %s" % (flavor, REPO))
+    fail("the run did not show within two minutes: gh run list -R %s" % REPO)
 
 
 def gh_wait(rid):
@@ -397,13 +394,13 @@ def gh_release_zips(v, folder):
 
 # ------------------------------------------------------------------ steps 6-9
 def zip_names(v):
-    return {"StatCap-%s-%s.zip" % (label, v) for _, label in FLAVORS}
+    return {"StatCap-%s.zip" % v}
 
 
 def compare_zips(v, folder):
     have = {os.path.basename(p) for p in glob.glob(os.path.join(glob.escape(folder), "**", "*.zip"), recursive=True)}
     if have != zip_names(v):
-        fail("expected the five %s zips, got: %s" % (v, ", ".join(sorted(have)) or "none"))
+        fail("expected StatCap-%s.zip alone, got: %s" % (v, ", ".join(sorted(have)) or "none"))
     tool("statcap_zipcmp.py", "v" + v, folder)
 
 
@@ -411,57 +408,50 @@ class Progress:
     """What GitHub has been asked to do for this version, kept between runs."""
     def __init__(self, v):
         self.path = os.path.join(ROOT, git("rev-parse", "--git-dir").strip(), "statcap-release-%s.json" % v)
-        self.data = json.loads(read(self.path)) if os.path.exists(self.path) else {"compared": False, "publish": {}}
+        self.data = json.loads(read(self.path)) if os.path.exists(self.path) else {"compared": False, "publish": None}
 
     def save(self):
         write(self.path, json.dumps(self.data, indent=1).encode())
 
 
-def dry_runs(v, progress):
+def dry_run(v, progress):
     if progress.data["compared"]:
-        return step(6, "dry runs: compared by an earlier run")
-    runs = [(flavor, gh_start(v, flavor, False)) for flavor, _ in FLAVORS]       # they run side by side
-    ended = [(flavor, rid, gh_wait(rid)) for flavor, rid in runs]
-    for flavor, rid, how in ended:
-        if how != "success":
-            fail("dry run %s (%s) ended with %s:\n  %s" % (flavor, rid, how, gh_failed_log(rid)))
+        return step(6, "dry run: compared by an earlier run")
+    rid = gh_start(v, False)
+    how = gh_wait(rid)
+    if how != "success":
+        fail("the dry run (%s) ended with %s:\n  %s" % (rid, how, gh_failed_log(rid)))
     with tempfile.TemporaryDirectory() as tmp:
-        for flavor, rid in runs:
-            gh_artifact(rid, os.path.join(tmp, flavor))
+        gh_artifact(rid, tmp)
         compare_zips(v, tmp)
     progress.data["compared"] = True
     progress.save()
-    step(6, "dry runs: 5 zips equal to v%s (%s)" % (v, ", ".join(str(rid) for _, rid in runs)))
+    step(6, "dry run: the zip equals v%s (%s)" % (v, rid))
 
 
 def publish(v, progress):
-    state = progress.data["publish"]              # {flavor: {"run": id or None, "result": ...}}
-    by_hand = ("Look at the run and at both stores, finish %s by hand (wago_only=true if CurseForge has the file), "
-               "then: --resume --published %s")
-    for flavor, label in FLAVORS:                 # one at a time: a second waiting run would be cancelled
-        mine = state.get(flavor)
-        if mine and mine["result"] == "success":
-            continue
-        if mine and mine["result"] != "running":
-            fail("%s's publish run %s ended with %s. " % (flavor, mine["run"], mine["result"]) + by_hand % (flavor, flavor))
-        if mine and not mine["run"]:
-            fail("%s's publish run was started, but its number is not known. " % flavor + by_hand % (flavor, flavor))
-        if not mine:
-            if "StatCap-%s-%s.zip" % (label, v) in (gh_release_assets(v) or ()):
-                fail("GitHub already has %s's zip, and this command did not publish it. " % flavor
-                     + by_hand % (flavor, flavor))
-            mine = state[flavor] = {"run": None, "result": "running"}
-            progress.save()                       # before the start: a crash must never lead to a second upload
-            mine["run"] = gh_start(v, flavor, True)
-            progress.save()
-        mine["result"] = gh_wait(mine["run"])
+    mine = progress.data["publish"]               # {"run": id or None, "result": ...}, None before the start
+    by_hand = ("Look at the run and at both stores, finish it by hand (wago_only=true if CurseForge has the file), "
+               "then: --resume --published")
+    if mine and mine["result"] == "success":
+        return step(7, "published by an earlier run")
+    if mine and mine["result"] != "running":
+        fail("the publish run %s ended with %s. " % (mine["run"], mine["result"]) + by_hand)
+    if mine and not mine["run"]:
+        fail("the publish run was started, but its number is not known. " + by_hand)
+    if not mine:
+        if zip_names(v) & (gh_release_assets(v) or set()):
+            fail("GitHub already has the zip, and this command did not publish it. " + by_hand)
+        mine = progress.data["publish"] = {"run": None, "result": "running"}
+        progress.save()                           # before the start: a crash must never lead to a second upload
+        mine["run"] = gh_start(v, True)
         progress.save()
-        if mine["result"] != "success":
-            fail("publishing %s (%s) ended with %s:\n  %s\n" % (flavor, mine["run"], mine["result"],
-                 gh_failed_log(mine["run"])) + by_hand % (flavor, flavor))
-        DONE.append("published " + flavor)
-        print("   %s published (%s)" % (flavor, mine["run"]), flush=True)
-    step(7, "published: " + ", ".join(f for f, _ in FLAVORS))
+    mine["result"] = gh_wait(mine["run"])
+    progress.save()
+    if mine["result"] != "success":
+        fail("publishing (%s) ended with %s:\n  %s\n" % (mine["run"], mine["result"], gh_failed_log(mine["run"])) + by_hand)
+    DONE.append("published")
+    step(7, "published for every client (%s)" % mine["run"])
 
 
 def verify(v, folder):
@@ -470,7 +460,7 @@ def verify(v, folder):
         fail("the GitHub release v%s lacks %s" % (v, ", ".join(sorted(missing))))
     gh_release_zips(v, folder)
     compare_zips(v, folder)
-    step(8, "GitHub v%s: 5 zips equal to the tag + release.json. Check by eye:" % v)
+    step(8, "GitHub v%s: the zip equals the tag + release.json. Check by eye:" % v)
     for line in STORES:
         print("   " + line, flush=True)
 
@@ -496,9 +486,9 @@ def install(v, folder):
     clients = [(f, c) for f, c in CLIENTS if os.path.isdir(os.path.join(WOW, c, "Interface", "AddOns", "StatCap"))]
     tree = os.path.join(folder, "tag")
     git("clone", "-q", "-c", "advice.detachedHead=false", "-b", "v" + v, ROOT, tree)
-    for flavor, _ in clients:
-        run([sys.executable, os.path.join(tree, "Tools", "sync_clients.py"), flavor], "sync_clients.py " + flavor)
-        DONE.append("installed in " + flavor)
+    if clients:
+        run([sys.executable, os.path.join(tree, "Tools", "sync_clients.py")] + [f for f, _ in clients], "sync_clients.py")
+        DONE.append("installed in " + ", ".join(f for f, _ in clients))
     return [f for f, _ in clients]
 
 
@@ -512,7 +502,7 @@ def main():
     ap.add_argument("--dry", action="store_true", help="stop before the commit")
     ap.add_argument("--resume", action="store_true", help="go on after a --dry or a run that stopped")
     ap.add_argument("--check", action="store_true", help="only the controls, on the tree as it is")
-    ap.add_argument("--published", default="", metavar="FLAVORS", help="with --resume: flavors finished by hand")
+    ap.add_argument("--published", action="store_true", help="with --resume: the publish was finished by hand")
     a = ap.parse_args()
     if not a.version and not a.check:
         ap.error("which version?")
@@ -521,9 +511,8 @@ def main():
         fail("version %r is not X.Y.Z" % v)
     if a.check:
         return controls(v)
-    by_hand = [f for f in a.published.split(",") if f]
-    if by_hand and (not a.resume or set(by_hand) - {f for f, _ in FLAVORS}):
-        ap.error("--published goes with --resume and takes: " + ",".join(f for f, _ in FLAVORS))
+    if a.published and not a.resume:
+        ap.error("--published goes with --resume")
 
     tagged = tag_exists(v)
     check_version(v, a, tagged)
@@ -544,18 +533,17 @@ def main():
         fail("origin is not github.com/%s, so nothing is built or published (a rehearsal ends here)" % REPO)
 
     progress = Progress(v)
-    for flavor in by_hand:
-        progress.data["publish"][flavor] = {"run": "by hand", "result": "success"}
-    if by_hand:
+    if a.published:
+        progress.data["publish"] = {"run": "by hand", "result": "success"}
         progress.save()
-    dry_runs(v, progress)
+    dry_run(v, progress)
     publish(v, progress)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:      # git's read-only files, on Windows
         zips = os.path.join(tmp, "zips")
         verify(v, zips)
         archive(v, zips)
         clients = install(v, tmp)
-    step(9, "archived 5 zips and CHANGELOG-%s.md; installed in %s" % (v, ", ".join(clients) or "no client"))
+    step(9, "archived the zip and CHANGELOG-%s.md; installed in %s" % (v, ", ".join(clients) or "no client"))
 
 
 if __name__ == "__main__":

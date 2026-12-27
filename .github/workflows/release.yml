@@ -1,18 +1,17 @@
 # Publishing is a deliberate act, never a side effect of pushing a tag.
 #
 #   git tag v1.1.21 && git push origin v1.1.21          <- marks the code, ships nothing
-#   gh workflow run Release -f tag=v1.1.21 -f flavor=tbc -f publish=false
+#   gh workflow run Release -f tag=v1.1.21 -f publish=false
 #                                                       <- dry run, builds the zip only
-#   gh workflow run Release -f tag=v1.1.21 -f flavor=tbc -f publish=true
+#   gh workflow run Release -f tag=v1.1.21 -f publish=true
 #                                                       <- ships it
 #
 # A dry run uploads the packaged zip as a workflow artifact, so it can be
 # downloaded and installed locally before anyone else ever sees it.
 #
-# ONE FLAVOR PER RUN. StatCap's clients ship on their own schedules -
-# 1.1.17, 1.1.18 and 1.1.19 were TBC only; 1.1.11 and 1.1.13 were retail only -
-# so a run that pushed both at once would put a version on a store that has no
-# notes for it. Run it twice when a version really does go to both.
+# ONE PACKAGE FOR EVERY CLIENT. StatCap.toc lists every client's interface number, and
+# the packager reads the game versions off it, so a version is one file on each store.
+# Until 1.6.0 each client had a package and a run of its own.
 #
 # Repo secrets: CORGEFORGE_API_TOKEN, WAGO_API_TOKEN.
 name: Release
@@ -24,11 +23,6 @@ on:
         description: "Tag to build (e.g. v1.1.21). Must already exist."
         required: true
         type: string
-      flavor:
-        description: "Which client this release is for"
-        required: true
-        type: choice
-        options: [tbc, retail, forever, mists, era]
       publish:
         description: "Actually upload to CurseForge and Wago"
         required: true
@@ -43,9 +37,7 @@ on:
 permissions:
   contents: write      # the packager creates a GitHub Release when publishing
 
-# Publish runs of one tag wait for each other. The packager creates the GitHub
-# release on the first run and merges release.json on the later ones; two runs at
-# once can fail at that step after CurseForge and Wago already took the file.
+# Publish runs of one tag wait for each other, so a file is never sent twice at once.
 # Dry runs touch no release, so each gets a group of its own.
 concurrency:
   group: ${{ inputs.publish && format('publish-{0}', inputs.tag) || github.run_id }}
@@ -69,73 +61,26 @@ jobs:
           fetch-depth: 0
 
       # The settings-only StatCoach folder must carry the same Interface and Version
-      # lines as the StatCap TOCs, or a client would skip it as out of date and no
-      # settings would carry over. Checked on the full tree, before the reduce step.
-      - name: The StatCoach settings folder matches the StatCap TOCs
+      # lines as StatCap.toc, or a client would skip it as out of date and no
+      # settings would carry over.
+      - name: The StatCoach settings folder matches StatCap.toc
         run: python3 Tools/make_stub.py --check
 
-      # One source tree serves both clients, and each client must receive only
-      # its own files - exactly as the hand-built zips have always been. A retail
-      # package carrying StatCap.toc would be loaded by a Classic client that
-      # was never meant to see this build.
-      - name: Reduce the tree to the ${{ inputs.flavor }} files
+      # Without -g the packager takes the game versions from the TOC. A second TOC with a
+      # client suffix would win over the plain one on that client, so there must be one.
+      - name: One TOC for every client
         run: |
-          if [ "${{ inputs.flavor }}" = "tbc" ]; then
-            rm -f StatCap_Mainline.toc StatCap_Forever.toc StatCap_Mists.toc StatCap_Vanilla.toc StatCapData_Retail.lua StatCapData_Mists.lua StatCapData_Era.lua StatCapData_Forever.lua
-            echo "GAME=bcc" >> "$GITHUB_ENV"; echo "LABEL=TBC" >> "$GITHUB_ENV"
-            echo "TBC package: StatCap.toc + StatCapData.lua"
-          elif [ "${{ inputs.flavor }}" = "forever" ]; then
-            # World of Warcraft: Forever is a Mainline-family client: it loads a
-            # _Mainline TOC or a plain one, and (measured on the beta, 18 Sep 2026)
-            # passes over _Camelot and _Forever. The game type is also due to be
-            # renamed before launch. So the Forever package carries ONE plain TOC,
-            # which needs no suffix to stay valid - and the packager refuses a
-            # _Mainline TOC that lists a Forever interface number.
-            rm -f StatCap.toc StatCap_Mainline.toc StatCap_Mists.toc StatCap_Vanilla.toc StatCapData_Mists.lua
-            mv StatCap_Forever.toc StatCap.toc
-            echo "GAME=forever" >> "$GITHUB_ENV"; echo "LABEL=Forever" >> "$GITHUB_ENV"
-            echo "Forever package: StatCap.toc (interface 16001) + TBC, retail, Era and Forever data files"
-          elif [ "${{ inputs.flavor }}" = "mists" ]; then
-            # Mists of Pandaria Classic loads a _Mists TOC; it carries the TBC data
-            # file (plain tables the engine expects to exist) and its own roster.
-            rm -f StatCap.toc StatCap_Mainline.toc StatCap_Forever.toc StatCap_Vanilla.toc StatCapData_Retail.lua StatCapData_Era.lua StatCapData_Forever.lua
-            echo "GAME=mists" >> "$GITHUB_ENV"; echo "LABEL=Mists" >> "$GITHUB_ENV"
-            echo "Mists package: StatCap_Mists.toc + StatCapData.lua + StatCapData_Mists.lua"
-          elif [ "${{ inputs.flavor }}" = "era" ]; then
-            # Classic Era loads a _Vanilla TOC (read off the client with CoachProbe,
-            # 24 Sep 2026). Like Mists it carries the TBC data file (plain tables the
-            # engine expects to exist) and its own roster.
-            rm -f StatCap.toc StatCap_Mainline.toc StatCap_Forever.toc StatCap_Mists.toc StatCapData_Retail.lua StatCapData_Mists.lua StatCapData_Forever.lua
-            echo "GAME=classic" >> "$GITHUB_ENV"; echo "LABEL=Era" >> "$GITHUB_ENV"
-            echo "Era package: StatCap_Vanilla.toc + StatCapData.lua + StatCapData_Era.lua"
-          else
-            rm -f StatCap.toc StatCap_Forever.toc StatCap_Mists.toc StatCap_Vanilla.toc StatCapData_Mists.lua StatCapData_Era.lua StatCapData_Forever.lua
-            echo "GAME=retail" >> "$GITHUB_ENV"; echo "LABEL=Retail" >> "$GITHUB_ENV"
-            echo "Retail package: StatCap_Mainline.toc + both data files"
+          if [ "$(ls -1 StatCap*.toc)" != "StatCap.toc" ]; then
+            echo "::error::Expected StatCap.toc alone, found: $(ls -1 StatCap*.toc | tr '\n' ' ')"
+            exit 1
           fi
-          ls -1 *.toc *.lua
-          # StatCap was called StatCoach until 1.2.0, and the game keeps saved settings
-          # under the folder name. Addon apps delete the old StatCoach folder on update,
-          # so the zip carries a settings-only StatCoach folder of its own (no code; see
-          # Tools/make_stub.py). It keeps the one TOC that matches the StatCap TOC kept
-          # above, under the old package's file name - Forever's plain one included.
-          # .pkgmeta's move-folders puts the folder next to StatCap.
-          if [ "${{ inputs.flavor }}" = "forever" ]; then
-            KEEP=StatCoach_Forever.toc
-          else
-            KEEP=$(ls -1 StatCap*.toc | sed 's/^StatCap/StatCoach/')
-          fi
-          for t in StatCoach/*.toc; do
-            if [ "$(basename "$t")" != "$KEEP" ]; then rm -f "$t"; fi
-          done
-          if [ "$KEEP" = "StatCoach_Forever.toc" ]; then mv StatCoach/StatCoach_Forever.toc StatCoach/StatCoach.toc; fi
-          ls -1 StatCoach
+          grep -m1 '^## Interface:' StatCap.toc
 
       # The tag says one version, the TOC says another, and the store believes
       # the TOC. Catch that here rather than in a player's out-of-date warning.
       - name: Version in the TOC must match the tag
         run: |
-          TOC=$(ls -1 StatCap*.toc | head -1)
+          TOC=StatCap.toc
           TOC_VERSION=$(grep -m1 '^## Version:' "$TOC" | sed 's/^## Version:[[:space:]]*//' | tr -d '\r')
           TAG_VERSION="${{ inputs.tag }}"; TAG_VERSION="${TAG_VERSION#v}"
           echo "$TOC says $TOC_VERSION, tag says $TAG_VERSION"
@@ -151,10 +96,10 @@ jobs:
       # CurseForge has already accepted the file - which strands a version live on
       # one store and missing on the other. The notes are checked before any
       # upload, and printed so they are read before they are published.
-      - name: Release notes for this version and flavor
+      - name: Release notes for this version
         run: |
           TAG_VERSION="${{ inputs.tag }}"; TAG_VERSION="${TAG_VERSION#v}"
-          python3 Tools/release_notes.py "$TAG_VERSION" "${{ inputs.flavor }}"
+          python3 Tools/release_notes.py "$TAG_VERSION"
           echo "::group::RELEASE_NOTES.md as it will appear on the stores"
           cat RELEASE_NOTES.md
           echo "::endgroup::"
@@ -184,9 +129,9 @@ jobs:
       - name: Report what this run will do
         run: |
           if [ "${{ inputs.publish }}" = "true" ]; then
-            echo "PUBLISHING ${{ inputs.tag }} (${{ inputs.flavor }}) to CurseForge and Wago."
+            echo "PUBLISHING ${{ inputs.tag }} to CurseForge and Wago."
           else
-            echo "DRY RUN for ${{ inputs.tag }} (${{ inputs.flavor }}): packaging only, nothing is uploaded."
+            echo "DRY RUN for ${{ inputs.tag }}: packaging only, nothing is uploaded."
           fi
 
       - name: Package only (dry run)
@@ -196,8 +141,7 @@ jobs:
           # -d = build the zip, upload nothing
           args: >-
             -d
-            -g ${{ env.GAME }}
-            -n "StatCap-${{ env.LABEL }}-${{ env.VERSION }}:${{ env.VERSION }}-${{ env.LABEL }}"
+            -n "StatCap-${{ env.VERSION }}:${{ env.VERSION }}"
 
       - name: Package and publish
         if: ${{ inputs.publish == true && inputs.wago_only != true }}
@@ -210,8 +154,7 @@ jobs:
           args: >-
             -p ${{ env.CF_PROJECT_ID }}
             -a ${{ env.WAGO_PROJECT_ID }}
-            -g ${{ env.GAME }}
-            -n "StatCap-${{ env.LABEL }}-${{ env.VERSION }}:${{ env.VERSION }}-${{ env.LABEL }}"
+            -n "StatCap-${{ env.VERSION }}:${{ env.VERSION }}"
 
       # The stores are uploaded one after another, so a version can be live on one
       # and rejected by the next. Re-running the step above would offer CurseForge
@@ -226,14 +169,13 @@ jobs:
         with:
           args: >-
             -a ${{ env.WAGO_PROJECT_ID }}
-            -g ${{ env.GAME }}
-            -n "StatCap-${{ env.LABEL }}-${{ env.VERSION }}:${{ env.VERSION }}-${{ env.LABEL }}"
+            -n "StatCap-${{ env.VERSION }}:${{ env.VERSION }}"
 
       - name: Keep the zip so a dry run can be installed and checked
         if: ${{ inputs.publish != true }}
         uses: actions/upload-artifact@v4
         with:
-          name: StatCap-${{ inputs.flavor }}-${{ inputs.tag }}
+          name: StatCap-${{ inputs.tag }}
           path: .release/*.zip
           # .release is a hidden directory, and upload-artifact v4 skips hidden
           # paths unless told otherwise - without this the dry run warns and

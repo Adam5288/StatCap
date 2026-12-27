@@ -1,9 +1,0 @@
-## Interface: 120007, 120100, 120105, 120107
-## Title: StatCap (old StatCoach settings)
-## Notes: Holds the settings from before StatCoach was renamed StatCap. StatCap reads them once; this folder runs no code.
-## Author: Adam
-## Version: 1.6.0
-## LoadOnDemand: 1
-## DefaultState: disabled
-## SavedVariables: StatCoachDB
-## IconTexture: Interface\AddOns\StatCap\Media\logo

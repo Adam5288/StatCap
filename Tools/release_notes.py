@@ -1,17 +1,15 @@
 # -*- coding: utf-8 -*-
 """Pull ONE version's notes out of CHANGELOG.md into RELEASE_NOTES.md.
 
-The packager ships whatever RELEASE_NOTES.md contains. StatCap releases its
-flavors on their own schedules - 1.1.17, 1.1.18 and 1.1.19 were TBC only, 1.1.11
-and 1.1.13 were retail only - so the notes for a release are the section for that
-version AND that flavor, never both.
+The packager ships whatever RELEASE_NOTES.md contains.
 
 An empty changelog is also the one thing Wago refuses outright (HTTP 422), and it
 does so AFTER CurseForge has already accepted the file, which leaves a version
 live on one store and missing on the other. So a missing section is a hard error
 here, before anything is uploaded.
 
-    python Tools/release_notes.py 1.1.21 tbc
+    python Tools/release_notes.py 1.6.1
+    python Tools/release_notes.py 1.1.21 tbc     an old version with a section per client
 
 A release that changes nothing a player sees still needs its section. There are
 two ways to give it one, and the choice is free each time:
@@ -83,7 +81,7 @@ def section(version, label):
     Returns (body, shared): shared is True when the flavor-less section was used."""
     text = io.open(CHANGELOG, encoding="utf-8").read()
     m = None
-    for tail in (r" \(%s\)" % re.escape(label), ""):
+    for tail in ([r" \(%s\)" % re.escape(label)] if label else []) + [""]:
         heading = re.compile(r"^# %s %s%s\s*$" % (NAME, re.escape(version), tail), re.M)
         m = heading.search(text)
         if m:
@@ -100,22 +98,21 @@ def section(version, label):
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--silent":
         return write_silent(sys.argv[2].lstrip("vV"))
-    if len(sys.argv) != 3:
-        sys.exit("usage: release_notes.py <version> <tbc|retail|forever|mists|era>\n"
+    if len(sys.argv) not in (2, 3) or sys.argv[1].startswith("-"):
+        sys.exit("usage: release_notes.py <version> [tbc|retail|forever|mists|era]\n"
                  "       release_notes.py --silent <version>")
     version = sys.argv[1].lstrip("vV")
-    flavor = sys.argv[2].lower()
-    label = FLAVOR_LABEL.get(flavor)
-    if not label:
+    label = FLAVOR_LABEL.get(sys.argv[2].lower()) if len(sys.argv) == 3 else None
+    if len(sys.argv) == 3 and not label:
         sys.exit("unknown flavor %r - expected tbc, retail, forever, mists or era" % sys.argv[2])
 
     body, shared = section(version, label)
     if not body:
         sys.exit(
-            "CHANGELOG.md has no '# StatCap %s (%s)' or '# StatCap %s' section.\n"
+            "CHANGELOG.md has no '# StatCap %s' section.\n"
             "Write the notes for this release before publishing - Wago rejects an\n"
             "empty changelog, and it does so after CurseForge has taken the file."
-            % (version, label, version)
+            % (version + (" (%s)" % label if label else ""))
         )
 
     # Every section opens with its date in italics. The date is set only once it is
@@ -132,15 +129,11 @@ def main():
     # does not repeat down the file when someone reads the whole history.
     footer = ("StatCap is free and stays free. If you would like to support "
               "the work: https://ko-fi.com/adam5288")
-    # A section shared by every flavor gets a heading without the flavor, so the
-    # GitHub release - whose text the LAST publish run of a version writes - reads
-    # the same whichever flavor ran last.
     heading = "# StatCap %s" % version if shared else "# StatCap %s (%s)" % (version, label)
     io.open(OUT, "w", encoding="utf-8", newline="\n").write(
         "%s\n\n%s\n\n---\n\n%s\n" % (heading, body, footer)
     )
-    print("RELEASE_NOTES.md written for %s (%s), %d characters."
-          % (version, label, len(body)))
+    print("RELEASE_NOTES.md written for %s, %d characters." % (version, len(body)))
 
 
 if __name__ == "__main__":

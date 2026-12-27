@@ -1,5 +1,5 @@
 --[[ StatCapData_Era.lua
-     CLASSIC ERA data (1.15.x, level 60). Loaded only by StatCap_Vanilla.toc.
+     CLASSIC ERA data (1.15.x, level 60). Used on Classic Era and Forever.
      Pure tables, no API calls.
 
      The caps are NOT in here: the engine works them out from your weapon skill with

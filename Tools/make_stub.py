@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Write (or check) the settings-only StatCoach folder that ships next to StatCap.
 
-    python Tools/make_stub.py           rewrite StatCoach/*.toc from the StatCap TOCs
-    python Tools/make_stub.py --check   fail if StatCoach/*.toc are out of step
+    python Tools/make_stub.py           rewrite StatCoach/StatCoach.toc from StatCap.toc
+    python Tools/make_stub.py --check   fail if it is out of step
 
 StatCap was called StatCoach until 1.2.0. The game keeps an addon's saved settings
 under its folder name, and addon apps delete the old StatCoach folder when they
@@ -11,13 +11,8 @@ read the old settings. That folder holds one TOC and no code: load-on-demand,
 SavedVariables StatCoachDB. StatCap loads it once, copies the settings and switches
 it off (StatCap.lua, ns.TakeOverOldName).
 
-There is one stub TOC per StatCap TOC, with the old package's file name for that
-client (StatCap_Mainline.toc -> StatCoach_Mainline.toc), so a player who unzips over
-the old StatCoach folder replaces its TOC and the old code stops loading. Each one
-carries the same Interface and Version lines as its StatCap TOC: an out-of-date
-folder would not load, and nothing would be carried. The release workflow keeps one
-of them per flavor in its reduce step, exactly as it keeps one StatCap TOC, and runs
---check first.
+It carries the same Interface and Version lines as StatCap.toc: an out-of-date folder
+would not load, and nothing would be carried. The release workflow runs --check first.
 
 The files are committed, not generated at package time, because the packager leaves
 out every file git does not track.

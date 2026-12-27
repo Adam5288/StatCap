@@ -1,5 +1,5 @@
 --[[ StatCapData_Forever.lua
-     WORLD OF WARCRAFT: FOREVER data. Loaded only by the Forever TOC. Pure tables.
+     WORLD OF WARCRAFT: FOREVER data. Used on Forever only. Pure tables.
 
      Forever has one specialization per class (all named after the class, read off the beta,
      build 69977) and its three classic talent trees live inside ONE trait tree, so the game

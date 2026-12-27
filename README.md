@@ -50,29 +50,25 @@ World of Warcraft\_forever_\Interface\AddOns\          (World of Warcraft: Forev
 
 Then restart the client. Works in every client language (English, German, French, Spanish, Russian, Korean, Chinese, Portuguese, and Italian on retail): items, talents and specs are read by the game's own ids and its own wording in your language. StatCap's own window is in English.
 
-Released builds are on [CurseForge](https://www.curseforge.com/wow/addons/statcoach) and [Wago](https://addons.wago.io/addons/statcoach), one package per client.
+Released builds are on [CurseForge](https://www.curseforge.com/wow/addons/statcoach) and [Wago](https://addons.wago.io/addons/statcoach), one package for every client.
 
 ## Repository layout
 
-One source tree serves every client. Each package carries only its own client's TOC:
+One source tree and one package serve every client:
 
 | File | Used by |
 |---|---|
-| `StatCap.toc` | Burning Crusade Classic (`## Interface: 20506`) |
-| `StatCap_Vanilla.toc` | Classic Era (`## Interface: 11509`) |
-| `StatCap_Mists.toc` | Mists of Pandaria Classic (`## Interface: 50504`) |
-| `StatCap_Mainline.toc` | Retail (`## Interface: 120007, 120100, 120105`) |
-| `StatCap_Forever.toc` | World of Warcraft: Forever (`## Interface: 16001`), shipped as `StatCap.toc` in the Forever package |
+| `StatCap.toc` | Every client; its `## Interface` line lists them all |
 | `StatCap.lua` | All logic, every client |
-| `StatCapData.lua` | TBC data: 27 specs, caps, gems, enchants, and gem and enchantment wordings per client language; every TOC loads it |
+| `StatCapData.lua` | TBC data: 27 specs, caps, gems, enchants, and gem and enchantment wordings per client language |
 | `StatCapData_Retail.lua` | Retail data: 40 specs |
 | `StatCapData_Era.lua` | Classic Era stat lists per talent tree, and the item lines Era and Forever read in each client language |
 | `StatCapData_Mists.lua` | Mists of Pandaria Classic stat lists per specialization |
 | `StatCapData_Forever.lua` | Forever: which tree each talent sits in (by spell id and by name), plus Forever's own lists |
-| `StatCoach/` | Settings-only folder that ships next to StatCap (StatCap was called StatCoach until 1.2.0): one TOC per client, no code, written by `Tools/make_stub.py` |
+| `StatCoach/` | Settings-only folder that ships next to StatCap (StatCap was called StatCoach until 1.2.0): one TOC, no code, written by `Tools/make_stub.py` |
 | `Libs/` | LibStub, CallbackHandler, LibDataBroker, LibDBIcon (minimap button) |
 
-Which TOC loads which data file: TBC loads `StatCapData.lua` only; retail adds `StatCapData_Retail.lua`; Classic Era adds `StatCapData_Era.lua`; Mists adds `StatCapData_Mists.lua`; Forever adds the retail, Era and Forever files.
+Every client loads every data file, and `StatCap.lua` keeps only its own client's tables: retail its own, Classic Era its own, Mists its own, Forever the retail, Era and Forever ones.
 
 ## Contributing
 

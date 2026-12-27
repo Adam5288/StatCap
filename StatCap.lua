@@ -44,6 +44,16 @@ local MISTS = not RETAIL and (select(4, GetBuildInfo()) or 0) >= 50000
 -- not a local: this file sits at Lua's 200-local limit for one chunk.
 ns.ERA = not RETAIL and (select(4, GetBuildInfo()) or 0) < 20000
 
+-- One package serves every client, so every data file is loaded everywhere. Only this client's
+-- own tables stay: the others cost memory, and code below asks "is there a table for this?".
+-- Forever reads the Era lists too, and the retail ones.
+if D then
+  if not RETAIL then D.retail = nil end
+  if not MISTS then D.mists = nil end
+  if not (FOREVER or ns.ERA) then D.era = nil end
+  if not FOREVER then D.forever = nil end
+end
+
 -- The item and spec functions live in namespaces now. The old globals are already
 -- gone on the newest Mainline-family client, while C_Item and C_SpecializationInfo
 -- exist on every client this file runs on. Namespace first, global as the fallback.

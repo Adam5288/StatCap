@@ -1,6 +1,6 @@
-﻿## Interface: 20506
+﻿## Interface: 11509, 16001, 20506, 50504, 120107
 ## Title: StatCap
-## Notes: Live stat priority, cap coach and cap-aware gear compare for TBC (all classes)
+## Notes: Live stat priority, caps and gear compare for every class
 ## Author: Adam
 ## Version: 1.6.0
 ## SavedVariables: StatCapDB
@@ -16,5 +16,10 @@ Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
 Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
 Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
 
+# Every client loads every data file; StatCap.lua drops the ones that are not its own
 StatCapData.lua
+StatCapData_Retail.lua
+StatCapData_Era.lua
+StatCapData_Mists.lua
+StatCapData_Forever.lua
 StatCap.lua
