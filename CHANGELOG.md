@@ -3,6 +3,35 @@
 
 ---
 
+# StatCap 1.6.0
+
+*27 December 2026*
+
+## Why is it an upgrade?
+
+Each item in the list of upgrades in your bags now has a small letter beside it. Click it and it
+unfolds into a note that says in a few short lines what you gain and what you give up: more
+Strength, a slower swing that makes your strikes hit harder, a chance on hit, less Crit. Click
+again and it folds away.
+
+## Make the window the size you like
+
+Drag the corner at the bottom right to make the window bigger or smaller, from 80% up to 200%. A
+gold outline shows the size while you drag, with the percent at the top of the window. Right-click
+the corner to go back to 100%.
+
+## Hit and crit count while you level
+
+On Forever and Classic Era, hit and crit now count for what they really add while you are leveling:
+1% is worth more the stronger your character gets, for every class. An item that costs you crit no
+longer reads as an upgrade just because of a little more Stamina.
+
+## Always in front
+
+Click, open or drag the window and it comes to the front of your other windows.
+
+---
+
 # StatCap 1.5.0
 
 *25 December 2026*

@@ -2993,6 +2993,7 @@ local function BuildGemPopup()
 
   p:Hide()
   UI.gemPopup = p
+  p:SetScale(StatCapDB.scale or 1)
 end
 
 local function RefreshGems(role, belowHitCap, spec, showCheap)
@@ -3167,6 +3168,7 @@ local function BuildEnchantPopup()
   end
   p:Hide()
   UI.enchPopup = p
+  p:SetScale(StatCapDB.scale or 1)
 end
 
 local function RefreshEnchants(role, spec)
@@ -3236,6 +3238,7 @@ local function BuildNotesPopup()
   p.body = body
   p:Hide()
   UI.notesPopup = p
+  p:SetScale(StatCapDB.scale or 1)
 end
 
 local function RefreshNotes(spec)
@@ -3347,6 +3350,110 @@ UI.Dress = function()
   UI.Rule("prioHeader"); UI.Rule("capHeader"); UI.Rule("compareHeader"); UI.Rule("fvHitHeader")
 end
 
+-- THE WINDOW'S SIZE. One door for the corner and the settings menu: the whole window scales, with
+-- its popups and the "Why?" note, its top left corner stays where it is on the screen, and it never
+-- grows taller than the screen.
+ns.SCALE_MIN, ns.SCALE_MAX = 0.8, 2
+ns.SCALES = { 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2 }          -- the settings menu's steps
+-- left, top: where the corner is to stand on the screen, when it is not where it stands now.
+ns.SetScale = function(s, toLeft, toTop)
+  local f = UI.frame
+  if not f then StatCapDB.scale = s; return end
+  local old, screen = f:GetScale() or 1, UIParent:GetHeight()
+  local high = f:GetHeight()
+  if screen and high and high > 0 then s = math.min(s, screen / high) end
+  s = math.floor(math.max(ns.SCALE_MIN, math.min(ns.SCALE_MAX, s)) * 100 + 0.5) / 100
+  StatCapDB.scale = s
+  local left, top = f:GetLeft(), f:GetTop()
+  f:SetScale(s)
+  if left and top and screen then
+    -- a frame's offsets are counted in its own scale
+    local x, y = (toLeft or left * old) / s, ((toTop or top * old) - screen) / s
+    f:ClearAllPoints()
+    f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", x, y)
+    StatCapDB.point, StatCapDB.x, StatCapDB.y = "TOPLEFT", x, y
+  end
+  for _, p in ipairs({ UI.gemPopup or false, UI.enchPopup or false, UI.notesPopup or false }) do
+    if p then p:SetScale(s) end
+  end
+end
+-- The corner at the bottom right: drag it to make the window bigger or smaller, right-click it
+-- for the size it came with.
+UI.BuildGrip = function(f)
+  local g = CreateFrame("Button", nil, f)
+  g:SetSize(14, 14)
+  g:SetPoint("BOTTOMRIGHT", -2, 2)
+  g:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+  g:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+  g:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+  g:RegisterForClicks("RightButtonUp")
+  local function cursor()
+    local x, y = GetCursorPosition()
+    local e = UIParent:GetEffectiveScale()
+    return x / e, y / e
+  end
+  -- A gold outline follows the cursor and the window takes its size when the button is let go
+  -- (the pick after trying the others, 27 Dec 2026). The window cannot follow by itself: the game
+  -- draws letters in whole sizes, so each text jumped on its own, and with SetSmoothScaling the
+  -- small text stood with its letters cut. The size in percent stands in the header meanwhile.
+  local o = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+  o:SetFrameStrata("TOOLTIP")
+  o:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 2 })
+  o:SetBackdropColor(1, 0.82, 0, 0.06)
+  o:SetBackdropBorderColor(1, 0.82, 0, 0.9)
+  o:Hide()
+  UI.gripOutline = o
+  local pct = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  pct:SetPoint("TOP", f, "TOP", 0, -10)
+  pct:Hide()
+  UI.gripPct = pct
+  local function percent(s) return math.floor(s * 100 + 0.5) end
+  -- where a window of scale s stands: the top left corner holds still, and moves only as far as it
+  -- must for the window to stay whole on the screen
+  local function corner(s)
+    local d = g.from
+    return math.max(0, math.min(d.left, d.sw - d.wide * s)), math.min(d.sh, math.max(d.top, d.high * s))
+  end
+  local function aim()
+    local d = g.from
+    local x, y = cursor()
+    -- how far the cursor is from the top left corner now, against when it took hold
+    local want = d.scale * ((x - d.left) / d.w + (d.top - y) / d.h) / 2
+    want = math.min(want, ns.SCALE_MAX, d.sh / math.max(d.high, 1), d.sw / math.max(d.wide, 1))
+    d.goal = math.max(ns.SCALE_MIN, want)
+    local left, top = corner(d.goal)
+    o:ClearAllPoints()
+    o:SetPoint("TOPLEFT", UIParent, "TOPLEFT", left, top - d.sh)
+    o:SetSize(d.wide * d.goal, d.high * d.goal)
+    pct:SetText(percent(d.goal) .. "%")
+  end
+  local function stop() g.from = nil; g:SetScript("OnUpdate", nil); o:Hide(); pct:Hide() end
+  g:SetScript("OnClick", function() if not g.from then ns.SetScale(1) end end)
+  g:SetScript("OnMouseDown", function(_, button)
+    if button ~= "LeftButton" then return end
+    local s, x, y = f:GetScale() or 1, cursor()
+    local left, top = f:GetLeft(), f:GetTop()
+    if not (left and top) then return end
+    left, top = left * s, top * s
+    if x - left < 20 or top - y < 20 then return end
+    g.from = { scale = s, left = left, top = top, w = x - left, h = top - y,
+      wide = f:GetWidth(), high = f:GetHeight(), sw = UIParent:GetWidth(), sh = UIParent:GetHeight() }
+    aim()
+    o:Show(); pct:Show()
+    g:SetScript("OnUpdate", aim)
+  end)
+  g:SetScript("OnMouseUp", function(_, button)
+    if button == "RightButton" or not g.from then return end
+    aim()
+    local d = g.from
+    local left, top = corner(d.goal)
+    stop()
+    if percent(d.goal) ~= percent(d.scale) then ns.SetScale(d.goal, left, top) end
+  end)
+  g:SetScript("OnHide", stop)
+  UI.grip = g
+end
+
 local function BuildUI()
   local f = CreateFrame("Frame", "StatCapFrame", UIParent, "BackdropTemplate")
   f:SetSize(268, 400)
@@ -3379,6 +3486,8 @@ local function BuildUI()
     if UI.notesPopup then UI.notesPopup:Hide() end
     StatCapDB.shown = false
   end)
+
+  UI.BuildGrip(f)
 
   local logo = f:CreateTexture(nil, "ARTWORK")
   logo:SetSize(16, 16)
@@ -3535,7 +3644,9 @@ ns.BagUpgradeList = function()
           local r = pct and (ns.bagR[link] or evalItem(link))
           if r then
             local vs = (r.why and r.why.vs) or (r.vsName ~= "empty slot" and r.vsName) or nil
-            list[#list + 1] = { link = link, name = r.name or "?", sort = pct, pct = r.pct and pct or nil, vs = vs }
+            local _, class = UnitClass("player")
+            list[#list + 1] = { link = link, name = r.name or "?", sort = pct, pct = r.pct and pct or nil, vs = vs,
+              lines = ns.WhyLines(r, link, class, (ns.fvSd and ns.fvSd.whyKey) or ns.whySpec, UnitLevel("player")) }
           end
         end
       end
@@ -3548,6 +3659,185 @@ ns.BagUpgradeList = function()
   ns.bagList, ns.bagListDirty = list, false
   return list
 end
+------------------------------------------------------------------------
+-- WHY? (Adam's pick, 27 Dec 2026: sheet "why-brevet", option 1): a letter at the end of each
+-- row of UPGRADES IN YOUR BAGS. A click unfolds it into a note beside the panel that says in a
+-- line or two what makes the item an upgrade; a click on the letter or the note folds it up
+-- again. The words are made from the reckoning Shift shows on the tooltip (r.why), so the two
+-- cannot disagree. It gives the reason and no advice: what any player knows is not said.
+------------------------------------------------------------------------
+-- The strike a spec is known by, for the line about a weapon's speed. Under level 40 the
+-- talent may not be there yet, and the line says "your strikes".
+ns.WHY_STRIKE = { ["WARRIOR/Arms"] = "Mortal Strike", ["ROGUE/Combat"] = "Sinister Strike",
+  ["SHAMAN/Enhancement"] = "Stormstrike" }
+ns.WHY_NAME = { Gems = "from its sockets", ["Armor Pen"] = "Armor Penetration" }
+-- Caster stats on a weapon a warrior, rogue or hunter swings: counted a tenth, never a reason.
+ns.WHY_CASTER = { ["Spell Damage"] = true, ["Healing Power"] = true, ["Spell Power"] = true, Healing = true,
+  ["Spell Hit"] = true, ["Spell Crit"] = true, ["Spell Haste"] = true, ["Spell Piercing"] = true, MP5 = true }
+-- Is the new weapon the one with more damage per second? nil when that cannot be told (two
+-- weapons come off, or a damage per second is not known).
+ns.WhyDps = function(link, vs)
+  local new = getWeaponDPS(link)
+  for _, slot in ipairs({ 16, 17, 18 }) do
+    local worn = GetInventoryItemLink("player", slot)
+    if worn and vs and GetItemInfo(worn) == vs then
+      local old = getWeaponDPS(worn)
+      if new and old and new ~= old then return new > old end
+      return nil
+    end
+  end
+end
+-- The note's lines: { { up = true or false, text = "..." }, ... }, the gains first; nil when
+-- there is no reckoning to tell from.
+ns.WhyLines = function(r, link, class, specKey, level)
+  local why = r and r.why
+  if not why or #why.rows == 0 then return nil end
+  local physical = class == "WARRIOR" or class == "ROGUE" or class == "HUNTER"
+  local out, stats = {}, { [true] = {}, [false] = {} }
+  local function say(up, text) out[#out + 1] = { up = up, text = text } end
+  if not why.vs then say(true, "You have nothing in that slot.") end
+  local function weapon(up, row)
+    if row[1] == "Chance on hit" then
+      say(up, up and "Its chance on hit, about one proc a minute." or "You lose the chance on hit you have now.")
+      return
+    end
+    -- the damage moved the other way than the damage per second: the swing's speed did it
+    local more = ns.WhyDps(link, why.vs)
+    if more ~= nil and more ~= up then
+      local strike = (level or 0) >= 40 and ns.WHY_STRIKE[specKey or ""]
+      say(up, (up and "Slower swing: " or "Faster swing: ") .. (strike and (strike .. " hits ") or "your strikes hit ")
+        .. (up and "harder." or "softer."))
+    else
+      say(up, up and "More weapon damage." or "Less weapon damage.")
+    end
+  end
+  for _, up in ipairs({ true, false }) do
+    local at
+    for _, row in ipairs(why.rows) do                    -- the biggest first (Whole.whyRows)
+      if (row[2] > 0) == up and not (physical and ns.WHY_CASTER[row[1]]) then
+        if row[1] == "Weapon damage" or row[1] == "Chance on hit" then weapon(up, row)
+        elseif #stats[up] < 3 then
+          if not at then say(up, ""); at = #out end      -- keeps the stats' place among the lines
+          table.insert(stats[up], ns.WHY_NAME[row[1]] or row[1])
+        end
+      end
+    end
+    if at then
+      local n = stats[up]
+      local list = #n > 1 and (table.concat(n, ", ", 1, #n - 1) .. " and " .. n[#n]) or n[1]
+      out[at].text = (up and "More " or "Less ") .. list .. "."
+    end
+  end
+  return #out > 0 and out or nil
+end
+
+-- The parchment. It hangs on the panel, so it moves, scales and closes with it.
+UI.WhyNote = function()
+  if UI.whyNote then return UI.whyNote end
+  local p = CreateFrame("Button", "StatCapWhyNote", UI.frame)
+  p:SetSize(196, 100)
+  p:SetFrameStrata("HIGH")
+  p:SetClampedToScreen(true)
+  p:RegisterForClicks("LeftButtonUp")
+  p:SetScript("OnClick", function() ns.WhyToggle(nil) end)
+  local bg = p:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  bg:SetTexture("Interface\\QuestFrame\\QuestBG")
+  bg:SetTexCoord(0, 300 / 512, 0, 336 / 512)            -- the sheet of parchment on that texture
+  local ink = CreateFrame("Frame", nil, p)              -- the writing: shown once the sheet is open
+  ink:SetAllPoints()
+  p.ink = ink
+  local title = ink:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+  title:SetFont("Fonts\\MORPHEUS.TTF", 18, "")
+  title:SetTextColor(0.16, 0.08, 0.01); title:SetShadowOffset(0, 0); title:SetShadowColor(0, 0, 0, 0)
+  title:SetPoint("TOPLEFT", 16, -13)
+  title:SetText("Why?")
+  p.title, p.lines = title, {}
+  p:SetScript("OnUpdate", function(self, elapsed)
+    if not self.full then return end
+    self.t = math.min(1, (self.t or 1) + (elapsed or 0) / 0.18)
+    self:SetHeight(math.max(14, self.full * self.t))
+    if self.t >= 1 then self.full = nil; self.ink:Show() end
+  end)
+  p:Hide()
+  UI.whyNote = p
+  return p
+end
+-- Writes the note for a row of the list and puts it beside the panel, level with the row: on the
+-- right, or on the left when the screen ends there. unfold: it was just clicked open.
+UI.ShowWhy = function(row, e, unfold)
+  local p = UI.WhyNote()
+  local wide = p:GetWidth() - 34
+  local y = -13 - math.max(p.title:GetStringHeight(), 16) - 5
+  for i = 1, math.max(#e.lines, #p.lines) do
+    local ln, fs = e.lines[i], p.lines[i]
+    if ln and not fs then
+      fs = p.ink:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+      fs:SetJustifyH("LEFT"); fs:SetShadowOffset(0, 0); fs:SetShadowColor(0, 0, 0, 0); fs:SetTextColor(0.2, 0.1, 0.02)
+      if fs.SetWordWrap then fs:SetWordWrap(true) end
+      p.lines[i] = fs
+    end
+    if ln then
+      fs:SetWidth(wide)
+      fs:SetText((ln.up and "|cff14581b+|r " or "|cff8c1a0c-|r ") .. ln.text)
+      fs:ClearAllPoints(); fs:SetPoint("TOPLEFT", p, "TOPLEFT", 16, y)
+      fs:Show()
+      y = y - math.max(fs:GetStringHeight(), 10) - 5
+    elseif fs then fs:Hide() end
+  end
+  local high = -y + 12
+  local right = UI.frame:GetRight()
+  local screen = UIParent:GetRight()
+  local scale = UI.frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+  local left = right and screen and (right + 6 + p:GetWidth()) * scale > screen
+  p:ClearAllPoints()
+  if left then p:SetPoint("TOPRIGHT", UI.frame, "TOPLEFT", -6, row.y + 8)
+  else p:SetPoint("TOPLEFT", UI.frame, "TOPRIGHT", 6, row.y + 8) end
+  if unfold then
+    p.full, p.t = high, 0
+    p.ink:Hide(); p:SetHeight(14)
+  elseif p.full then p.full = high                      -- redrawn while it unfolds
+  else p:SetHeight(high) end
+  p:Show()
+end
+-- A click on a letter opens its note, or folds it up when it is the one that is open.
+ns.WhyToggle = function(link)
+  ns.whyOpen = (link and ns.whyOpen ~= link) and link or nil
+  ns.whyUnfold = ns.whyOpen ~= nil
+  for _, row in ipairs(UI.bagRows or {}) do UI.WhyLetter(row, row.e) end
+  if not ns.whyOpen and UI.whyNote then UI.whyNote:Hide() end
+end
+UI.WhyLetter = function(row, e)
+  row.e = e
+  if not (e and e.lines) then
+    if row.why then row.why:Hide() end
+    return
+  end
+  if not row.why then
+    local b = CreateFrame("Button", nil, UI.frame)
+    b:SetSize(16, 16)
+    b:RegisterForClicks("LeftButtonUp")
+    local tx = b:CreateTexture(nil, "ARTWORK")
+    tx:SetAllPoints(); tx:SetTexture("Interface\\Icons\\INV_Letter_15"); tx:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    local glow = b:CreateTexture(nil, "BACKGROUND")     -- gold round the letter whose note is open
+    glow:SetPoint("TOPLEFT", -1, 1); glow:SetPoint("BOTTOMRIGHT", 1, -1)
+    glow:SetColorTexture(1, 0.82, 0, 1)
+    b.glow = glow
+    b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+    b:SetScript("OnClick", function() if row.e then ns.WhyToggle(row.e.link) end end)
+    row.why = b
+  end
+  row.why:ClearAllPoints()
+  row.why:SetPoint("TOPRIGHT", UI.frame, "TOPRIGHT", -PAD, row.y + 1)
+  row.why:Show()
+  local open = ns.whyOpen == e.link
+  row.why.glow:SetShown(open)
+  if open then
+    UI.ShowWhy(row, e, ns.whyUnfold)
+    ns.whyUnfold = false
+  end
+end
+
 -- Places the section from y down and returns the y under it (y itself when there is nothing
 -- to show). Called by every client's layout, right before the panel takes its height.
 UI.BagUpgrades = function(y)
@@ -3570,7 +3860,14 @@ UI.BagUpgrades = function(y)
     end
   end
   local list = (StatCapDB and StatCapDB.bagList == false or not f:IsShown()) and {} or ns.BagUpgradeList()
-  local function hide(row) row.name:Hide(); row.pct:Hide(); row.sub:Hide() end
+  local function hide(row) row.name:Hide(); row.pct:Hide(); row.sub:Hide(); UI.WhyLetter(row, nil) end
+  -- an open note goes with its item: worn, sold, or past the last row
+  local open
+  for i, e in ipairs(list) do if i <= ns.BAG_ROWS and e.lines and e.link == ns.whyOpen then open = true end end
+  if not open then
+    ns.whyOpen = nil
+    if UI.whyNote then UI.whyNote:Hide() end
+  end
   if #list == 0 then
     UI.bagHeader:Hide(); UI.bagMore:Hide()
     for _, row in ipairs(UI.bagRows) do hide(row) end
@@ -3590,21 +3887,23 @@ UI.BagUpgrades = function(y)
       local icon = rawget(_G, "GetItemIcon") and GetItemIcon(e.link)
       row.pct:SetText("|cff" .. hex .. (e.pct and string.format("+%.1f%%", math.min(e.pct, 999)) or "empty slot") .. "|r")
       row.pct:ClearAllPoints()
-      row.pct:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, y)
+      row.pct:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD - 21, y)      -- the letter stands after it
+      row.y = y
+      UI.WhyLetter(row, e)
       -- the item in its own colour (its link carries it), wrapping left of the percent
       row.name:SetText((icon and ("|T" .. icon .. ":14:14:0:0|t ") or "") .. (e.link:match("(|c%x+).-|h%[") or "")
         .. e.name .. "|r")
       -- a width of its own, so a long name wraps under itself and its height can be asked for
       local wide = (f:GetWidth() or 268) - 2 * PAD
       row.name:ClearAllPoints()
-      row.name:SetWidth(wide - 72)
+      row.name:SetWidth(wide - 93)
       row.name:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, y)
       row.name:Show(); row.pct:Show()
       y = y - math.max(row.name:GetStringHeight(), 12) - 1
       if e.vs then
         row.sub:SetText("over " .. e.vs)
         row.sub:ClearAllPoints()
-        row.sub:SetWidth(wide)
+        row.sub:SetWidth(wide - 21)
         row.sub:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, y)
         row.sub:Show()
         y = y - math.max(row.sub:GetStringHeight(), 10)
@@ -4813,6 +5112,10 @@ do
     if price and ns.ERA and name:match("^%a+ Damage$") then
       price = ns.FV_ERA_SPELL_DAMAGE
     end
+    -- a chance the leveling list leaves out: what 1% of it adds to this character's own damage
+    if price and sd.leveling and not w[name] and ns.fvOne and ns.fvOne.list == sd.stats and ns.fvOne[name] then
+      return ns.fvOne[name], 1
+    end
     if price then
       if name == "Attack Power" then return price, w[name] or ns.fvApWeight(sd, w) end
       if name == "Ranged Attack Power" then
@@ -4853,6 +5156,7 @@ do
     for spec, sd in pairs(cd.specs or {}) do
       sd.fvSchool = ns.fvSchools[class .. "/" .. spec]
       sd.strikes = ns.FV_STRIKES[class .. "/" .. spec]
+      sd.whyKey = class .. "/" .. spec                 -- the note names its strike (ns.WhyLines)
       sd.daggers = ns.FV_DAGGER_SPECS[class .. "/" .. spec]
     end
   end
@@ -4870,6 +5174,50 @@ do
   ns.fvPct = { Hit = true, Crit = true, ["Spell Hit"] = true, ["Spell Crit"] = true, Dodge = true,
     Parry = true, Block = true, Expertise = true, Haste = true, ["Spell Haste"] = true }
   ns.FV_PCT_SHARE = 0.015
+
+  -- 1% hit or crit while leveling (27 Dec 2026). The leveling lists name no hit and no crit, and a
+  -- stat a list leaves out counts a tenth: 1% crit read as 1.4 Strength, and a helm that gave it up
+  -- for nothing was an UPGRADE to a level-46 warrior. The guides leave them out because low-level
+  -- gear has next to none, not because they do nothing. So they are worked out instead: 1% hit
+  -- or crit is 1% more damage, and what the character deals is on the sheet - its weapon's damage
+  -- per second plus attack power / 14, priced as weapon damage is (level 46: 41 + 35 DPS, so 5.3
+  -- Strength). Haste speeds the white swings alone and counts six-tenths of it. A caster's 1% is
+  -- of its spells: a nuke of the level hits for about what 9 spell damage a level add, on top of
+  -- the spell damage it wears; a spell crit adds half the hit. Estimates, all of them.
+  -- items: the worn gear, { link, stats, offhand, slot }. Kept with the list it was made for.
+  ns.fvOnePercent = function(sd, w, items)
+    if not sd.leveling then ns.fvOne = nil; return end
+    local level = tonumber(desecret(safe(UnitLevel, "player"))) or 1
+    local one = { list = sd.stats }
+    if sd.attack == "spell" then
+      local spell = 9 * level
+      for _, it in ipairs(items) do spell = spell + (it[2]["Spell Damage"] or 0) end
+      local pts = 0.01 * spell * (ns.ERA and ns.FV_ERA_SPELL_DAMAGE or BUDGET["Spell Damage"]) * (w["Spell Damage"] or 0.1)
+      one["Spell Hit"], one["Spell Crit"], one["Spell Haste"] = pts, pts / 2, pts
+    elseif sd.attack == "melee" or sd.attack == "ranged" or sd.attack == "hybrid" then
+      local ranged = sd.attack == "ranged"
+      local read = ranged and rawget(_G, "UnitRangedAttackPower") or rawget(_G, "UnitAttackPower")
+      local b, plus, minus
+      if read then b, plus, minus = safe(read, "player") end
+      b = desecret(b)
+      -- withheld in a fight: the last one read; never read yet: about what a leveling character has
+      local ap = b and (num(b) + num(desecret(plus)) + num(desecret(minus))) or (ns.fvAp and ns.fvAp[sd.attack]) or 9 * level
+      if b then ns.fvAp = ns.fvAp or {}; ns.fvAp[sd.attack] = ap end
+      local dps = ap / 14
+      local _, class = UnitClass("player")
+      if class == "DRUID" then dps = dps + 0.9 * level              -- a form's own claws: about 55 at level 60
+      else
+        for _, it in ipairs(items) do
+          if it[4] == (ranged and 18 or 16) then dps = dps + (it[2].dps or 0)
+          elseif it[4] == 17 and not ranged then dps = dps + (it[2].dps or 0) / 2 end
+        end
+      end
+      local per = ((ns.ERA and ranged) and DPS_BUDGET_ERA_RANGED or DPS_BUDGET) * math.max(w.Strength or 0.1, w.Agility or 0.1)
+      local pts = 0.01 * dps * per
+      one.Hit, one.Crit, one.Expertise, one.Haste = pts, pts, pts, pts * 0.6
+    end
+    ns.fvOne = one
+  end
 
   -- Hit against its cap (24 Dec 2026). The panel knows where the character stands against the
   -- cap it plays to (the hit bar: Forever's own cap, Classic Era's with the weapon skill in it),
@@ -5012,11 +5360,12 @@ do
       local link = slot ~= 4 and GetInventoryItemLink("player", slot)   -- not the shirt
       if link then
         local s = ns.ForeverItemStats(link)
-        items[#items + 1] = { link, s, slot == 17 }
+        items[#items + 1] = { link, s, slot == 17, slot }
         base = base + ns.ForeverItemScore(link, sd, nil, s, slot == 17, 0)
         for _, stat in ipairs(PRIMARY) do worn[stat] = (worn[stat] or 0) + (s[stat] or 0) end
       end
     end
+    ns.fvOnePercent(sd, w, items)
     local own = 0
     for i, stat in ipairs(PRIMARY) do
       own = own + math.max(0, eff[i] - (worn[stat] or 0)) * BUDGET[stat] * (w[stat] or 0.1)
@@ -5335,7 +5684,7 @@ local function RefreshForever()
       ["Spell Piercing"] = function() return big(safe(GetSpellPenetration)) end,
     }
     UI.prioHeader:SetText("|cffffd100YOUR STATS, IN ORDER|r  |cff888888(" ..
-      (ownList and "Forever guide" or "Classic list for now") .. ")|r")
+      (sd.leveling and "leveling guide" or ownList and "Forever guide" or "Classic list for now") .. ")|r")
     for i = 1, PRIO_MAX do
       local t, st = UI.prio[i], list[i]
       if st then
@@ -6529,7 +6878,7 @@ UI.RefreshEra = function()
     Armor = function() local _, eff = safe(UnitArmor, "player"); return big(eff) end,
     Dodge = function() return p2(safe(GetDodgeChance)) end,
   }
-  UI.prioHeader:SetText("|cffffd100PRIORITY|r" .. (vsBoss and "" or "  |cff888888(for level 60 raiding)|r"))
+  UI.prioHeader:SetText("|cffffd100PRIORITY|r" .. (sd and sd.leveling and "  |cff888888(leveling guide)|r" or vsBoss and "" or "  |cff888888(for level 60 raiding)|r"))
   for i = 1, PRIO_MAX do
     local t, st = UI.prio[i], list[i]
     if st then
@@ -6671,7 +7020,8 @@ function Refresh()
   local s = ReadStats()
   curCtx.role = sd.role
   curCtx.weights = sd.weights or D.WEIGHTS[sd.role] or {}
-  curCtx.strikes = ns.TBC_STRIKES[tostring(class) .. "/" .. tostring(spec)]
+  ns.whySpec = tostring(class) .. "/" .. tostring(spec)
+  curCtx.strikes = ns.TBC_STRIKES[ns.whySpec]
   curCtx.daggers = ns.FV_DAGGER_SPECS[tostring(class) .. "/" .. tostring(spec)]
   curCtx.context = context
   curCtx.charTotal = nil   -- gear changed or context flipped: total is stale
@@ -7030,7 +7380,12 @@ local function ShowSettingsMenu(anchor)
     RefreshBadges()
     wipe(bagCache)
   end
-  local function applyScale(s) db.scale = s; if UI.frame then UI.frame:SetScale(s) end end
+  local function applyScale(s) ns.SetScale(s) end
+  local scaleMenu = {}                                   -- the old menu's list, for a client without the new one
+  for i, s in ipairs(ns.SCALES) do
+    scaleMenu[i] = { text = math.floor(s * 100 + 0.5) .. "%", checked = function() return (db.scale or 1) == s end,
+      func = function() applyScale(s) end }
+  end
   local function resetPos()
     db.point, db.x, db.y = "CENTER", 0, 0
     if UI.frame then UI.frame:ClearAllPoints(); UI.frame:SetPoint("CENTER") end
@@ -7074,8 +7429,8 @@ local function ShowSettingsMenu(anchor)
       root:CreateCheckbox("Hide off-type armour entirely", function() return db.armorStrict end,
         function() db.armorStrict = not db.armorStrict; wipe(bagCache); RefreshBadges() end)
       local scaleSub = root:CreateButton("Window scale")
-      for _, s in ipairs({ 0.9, 1.0, 1.1, 1.25 }) do
-        scaleSub:CreateRadio(math.floor(s * 100) .. "%", function() return (db.scale or 1) == s end,
+      for _, s in ipairs(ns.SCALES) do
+        scaleSub:CreateRadio(math.floor(s * 100 + 0.5) .. "%", function() return (db.scale or 1) == s end,
           function() applyScale(s) end)
       end
       root:CreateButton("Reset position", resetPos)
@@ -7134,12 +7489,7 @@ local function ShowSettingsMenu(anchor)
       { text = "Hide off-type armour entirely", keepShownOnClick = true,
         checked = function() return db.armorStrict end,
         func = function() db.armorStrict = not db.armorStrict; wipe(bagCache); RefreshBadges() end },
-      { text = "Window scale", notCheckable = true, hasArrow = true, menuList = {
-        { text = "90%",  checked = function() return (db.scale or 1) == 0.9 end,  func = function() applyScale(0.9) end },
-        { text = "100%", checked = function() return (db.scale or 1) == 1.0 end,  func = function() applyScale(1.0) end },
-        { text = "110%", checked = function() return (db.scale or 1) == 1.1 end,  func = function() applyScale(1.1) end },
-        { text = "125%", checked = function() return (db.scale or 1) == 1.25 end, func = function() applyScale(1.25) end },
-      }},
+      { text = "Window scale", notCheckable = true, hasArrow = true, menuList = scaleMenu },
       { text = "Reset position", notCheckable = true, func = resetPos },
       { text = "Hide minimap button", notCheckable = true, func = hideMinimap },
       { text = "Close", notCheckable = true, func = function() end },
