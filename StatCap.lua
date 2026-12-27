@@ -3361,7 +3361,11 @@ local function BuildUI()
   f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
   f:SetClampedToScreen(true)
   f:SetScale(StatCapDB.scale or 1)
-  f:SetScript("OnDragStart", f.StartMoving)
+  -- Without this the window interleaves with another addon's window it lies
+  -- over. Click, open or drag it and it takes the top, as the popups do.
+  f:SetToplevel(true)
+  f:SetScript("OnShow", function(self) self:Raise() end)
+  f:SetScript("OnDragStart", function(self) self:Raise(); self:StartMoving() end)
   f:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
     local p, _, _, x, y = self:GetPoint()
