@@ -74,7 +74,8 @@ jobs:
             echo "::error::Expected StatCap.toc alone, found: $(ls -1 StatCap*.toc | tr '\n' ' ')"
             exit 1
           fi
-          grep -m1 '^## Interface:' StatCap.toc
+          # not anchored to the line's start: the file opens with a byte order mark
+          grep -m1 '## Interface:' StatCap.toc
 
       # The tag says one version, the TOC says another, and the store believes
       # the TOC. Catch that here rather than in a player's out-of-date warning.
