@@ -3,6 +3,30 @@
 
 ---
 
+# StatCap 1.7.0
+
+*30 December 2026*
+
+## Your spec, read from how you play
+
+On Forever, Classic Era and Burning Crusade Classic, StatCap now looks at more than where most of
+your talent points are. The stat list, the caps and the upgrades in your bags follow the way you
+actually play.
+
+A warrior with a shield in Defensive Stance gets the Protection list, and so does a paladin with a
+shield and Righteous Fury, wherever the talent points sit. Take the shield off and your usual list
+is back.
+
+A feral druid gets the list for the form last fought in. StatCap remembers bear or cat when you
+shift out, and the next time you log in too.
+
+With dual specialization the window follows the spec you have active. And while your points are
+still close between two trees, the weapons in your hands help decide.
+
+In a fight your spec stands still, so a quick change of stance or weapon never changes your list.
+
+---
+
 # StatCap 1.6.0
 
 *27 December 2026*

@@ -2,7 +2,7 @@
 ## Title: StatCap
 ## Notes: Live stat priority, caps and gear compare for every class
 ## Author: Adam
-## Version: 1.6.0
+## Version: 1.7.0
 ## SavedVariables: StatCapDB
 ## OptionalDeps: StatCoach
 ## IconTexture: Interface\AddOns\StatCap\Media\logo
