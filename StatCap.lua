@@ -246,6 +246,109 @@ ns.lower = function(s)
   end))
 end
 
+-- Dual spec: the talent group in use (1 or 2). Every talent question names it, as Blizzard's own
+-- talent windows do - asked without it, the answer can be the other spec's talents. Nil on a
+-- client without groups, where the calls take their own default.
+ns.TalentGroup = function()
+  local g = safe((C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup) or GetActiveTalentGroup)
+  return type(g) == "number" and not (issecretvalue and issecretvalue(g)) and g >= 1 and g or nil
+end
+
+-- Which spec you play on the clients with three talent trees (TBC, Classic Era, Forever), where
+-- the game itself has no answer. pts = the points in each tree, tabSpec = the trees' specs.
+--   * The tree with the most points. Where two trees stand within two points of each other the
+--     hands decide (two weapons: Fury, a two-hander: Arms, a dagger: Assassination ...), and on
+--     a dead heat the spec you had stays.
+--   * How you fight comes before the points for a tank: a warrior with a shield who takes
+--     Defensive Stance is Protection until the shield comes off or the talents change, a paladin is while the shield
+--     and Righteous Fury are both on.
+--   * A feral druid is the form last fought in, also back in caster or travel form.
+-- In combat the answer stands still, so a stance or weapon swap in a fight changes no verdict.
+-- The last answer is kept per character (StatCapDB.lastSpec), so a login remembers it too.
+-- Returns the spec (nil before the first talent point) and, for /stc dump, what decided it.
+ns.SpecHands = function(class)
+  local function loc(slot)
+    local link = GetInventoryItemLink and safe(GetInventoryItemLink, "player", slot)
+    if not link or type(GetItemInfoInstant) ~= "function" then return nil end
+    local ok, _, _, _, equipLoc, _, classID, subID = pcall(GetItemInfoInstant, link)
+    if ok then return equipLoc, classID, subID end
+  end
+  local mh, mhClass, mhSub = loc(16)
+  local oh = loc(17)
+  local shield = oh == "INVTYPE_SHIELD"
+  local two = mh == "INVTYPE_2HWEAPON"
+  local dual = mh ~= nil and (oh == "INVTYPE_WEAPON" or oh == "INVTYPE_WEAPONOFFHAND")
+  local tree
+  if class == "WARRIOR" then tree = (shield and 3) or (dual and 2) or (two and 1) or nil
+  elseif class == "PALADIN" then tree = two and 3 or nil
+  elseif class == "ROGUE" and mhClass == 2 then tree = (mhSub == 15) and 1 or 2
+  elseif class == "SHAMAN" then tree = (dual or (two and mhSub ~= 10)) and 2 or nil end   -- 10 = staff
+  return tree, shield
+end
+
+ns.SpecTanking = function(class, shield, tanked)
+  if not shield then return nil end
+  if class == "WARRIOR" then
+    local form = safe(GetShapeshiftForm)
+    local _, _, _, spell = safe(GetShapeshiftFormInfo, form)
+    if safe(GetShapeshiftFormID) == 18 or (form and form ~= 0 and spell == 71) then return "shield and Defensive Stance" end
+    if tanked then return "shield, tanked last" end
+  elseif class == "PALADIN" then
+    local on = C_UnitAuras and safe(C_UnitAuras.GetPlayerAuraBySpellID, 25780)
+    if not on and type(UnitBuff) == "function" then
+      for i = 1, 40 do
+        local ok, name, _, _, _, _, _, _, _, _, id = pcall(UnitBuff, "player", i)
+        if not ok or not name then break end
+        if not (issecretvalue and issecretvalue(id)) and id == 25780 then on = true; break end
+      end
+    end
+    if on then return "shield and Righteous Fury" end
+  end
+end
+
+ns.TreePick = function(class, pts, tabSpec)
+  if not class or not tabSpec then return nil end
+  local sum = pts[1] + pts[2] + pts[3]
+  if sum <= 0 then return nil end
+  local key = pts[1] .. "/" .. pts[2] .. "/" .. pts[3]
+  local kept = ns.specKept
+  if kept and kept.class == class and kept.key == key and safe(InCombatLockdown) then return kept.spec, kept.why end
+
+  local who = tostring(safe(UnitName, "player") or "?") .. "-" .. tostring(safe(GetRealmName) or "?")
+  local db = StatCapDB
+  local mem = db and type(db.lastSpec) == "table" and db.lastSpec[who]
+  if type(mem) ~= "table" then mem = {} end
+  local last = mem.spec
+  local hands, shield = ns.SpecHands(class)
+  local best, bestScore, most
+  for i = 1, 3 do
+    if pts[i] > 0 then
+      local same = last ~= nil and (tabSpec[i] == last or (tabSpec[i] == "Feral (Cat)" and last == "Feral (Bear)"))
+      local score = pts[i] + (hands == i and 2.5 or 0) + (same and 0.25 or 0)
+      if not best or score > bestScore then best, bestScore = i, score end
+      if not most or pts[i] > pts[most] then most = i end
+    end
+  end
+  local spec, why = tabSpec[best], best == most and "points" or "points close, weapons"
+  if spec == "Feral (Cat)" then
+    local form = safe(GetShapeshiftFormID)
+    if form == 5 or form == 8 then spec, why = "Feral (Bear)", "bear form"
+    elseif form ~= 1 and last == "Feral (Bear)" then spec, why = last, "bear form last" end
+  else
+    local tank = ns.SpecTanking(class, shield, last == "Protection" and mem.points == key)
+    if tank and spec ~= "Protection" then spec, why = "Protection", tank end
+  end
+  -- before the login is through, the gear and the stance are not there to read: nothing is kept
+  if type(IsLoggedIn) ~= "function" or safe(IsLoggedIn) then
+    ns.specKept = { class = class, key = key, spec = spec, why = why }
+    if db then
+      if type(db.lastSpec) ~= "table" then db.lastSpec = {} end
+      db.lastSpec[who] = { spec = spec, points = key }
+    end
+  end
+  return spec, why
+end
+
 -- Retail spec name -> the English key D.retail.classes is written in.
 -- GetSpecializationInfo answers in the client's language, so on a non-English
 -- client every spec lookup missed and the panel showed no data. The id does not
@@ -302,7 +405,7 @@ local function ReadTalentHit()
   end
   local _, class = UnitClass("player")
   for _, t in ipairs(HIT_TALENTS[class or ""] or {}) do
-    local _, _, tier, column, rank, maxRank = GetTalentInfo(t[1], t[2])
+    local _, _, tier, column, rank, maxRank = GetTalentInfo(t[1], t[2], false, false, ns.TalentGroup())
     if rank and rank > 0 and tier == t[3] and column == t[4] and maxRank == t[5] then
       if t.melee  then m  = m  + t.melee  * rank end
       if t.ranged then r  = r  + t.ranged * rank end
@@ -437,20 +540,16 @@ end
 local function DetectSpec(class)
   local cd = D.classes[class]
   if not cd then return nil end
-  local tabs = (GetNumTalentTabs and GetNumTalentTabs()) or 3
-  local bestIdx, bestPts = 1, -1
-  for i = 1, tabs do
-    local pts = 0
+  local points, group = { 0, 0, 0 }, ns.TalentGroup()
+  for i = 1, 3 do
     if GetTalentTabInfo then
-      local _, _, c, d2, e = GetTalentTabInfo(i)
-      if type(c) == "number" then pts = c
-      elseif type(e) == "number" then pts = e
-      elseif type(d2) == "number" then pts = d2 end
+      local _, _, c, d2, e = GetTalentTabInfo(i, false, false, group)
+      if type(c) == "number" then points[i] = c
+      elseif type(e) == "number" then points[i] = e
+      elseif type(d2) == "number" then points[i] = d2 end
     end
-    if pts > bestPts then bestPts = pts; bestIdx = i end
   end
-  if bestPts <= 0 then return nil end
-  return cd.tabSpec[bestIdx] or cd.specOrder[1]
+  return (ns.TreePick(class, points, cd.tabSpec))
 end
 
 ------------------------------------------------------------------------
@@ -4621,7 +4720,11 @@ do
       ns.foreverTalents = out
       return out
     end
-    local configID = safe(CT.GetActiveConfigID)
+    -- The setup of the talent group in use, the way Forever's own talent window finds it.
+    out.group = ns.TalentGroup()
+    out.activeConfigID = safe(CT.GetActiveConfigID)
+    local configID = out.group and C_SpecializationInfo and safe(C_SpecializationInfo.GetCombatConfigIDForSpecGroup, out.group)
+      or out.activeConfigID
     local cfg = configID and safe(TR.GetConfigInfo, configID)
     local treeID = type(cfg) == "table" and type(cfg.treeIDs) == "table" and cfg.treeIDs[1] or nil
     local nodes = treeID and safe(TR.GetTreeNodes, treeID)
@@ -4656,8 +4759,12 @@ do
       end
     end
     out.byGroup, out.groups = ns.ForeverGroupPoints(TR, configID, treeID, class)
-    if out.byGroup then out.pts, out.source = out.byGroup, "groups" else out.pts, out.source = out.byName, "names" end
-    if not detail and treeID and type(nodes) == "table" then ns.foreverTalents = out end
+    -- Counts that say nothing is spent while the talents have ranks were read too early: the talents
+    -- decide, and a reading with no points in it is not kept, so the next look asks again.
+    local function sum(t) return t[1] + t[2] + t[3] end
+    if out.byGroup and (sum(out.byGroup) > 0 or sum(out.byName) == 0) then out.pts, out.source = out.byGroup, "groups"
+    else out.pts, out.source = out.byName, "names" end
+    if not detail and treeID and type(nodes) == "table" and sum(out.byGroup or out.pts) > 0 then ns.foreverTalents = out end
     return out
   end
 
@@ -4698,24 +4805,15 @@ do
     return c.sd
   end
 
-  -- Class, spec name, spec data, detected spec. AUTO = the tree with the most points (a feral
-  -- druid in Bear Form gets the bear list); MANUAL browses like on every other client.
+  -- Class, spec name, spec data, detected spec. AUTO = ns.TreePick (the points, and how you
+  -- fight); MANUAL browses like on every other client.
   ns.ForeverPick = function()
     local E = D.era
     local _, class = UnitClass("player")
     local cd = E and E.classes and E.classes[class or ""]
     local detected
     if cd then
-      local t = ns.ForeverTalentPoints()
-      local best, bestPts = nil, 0
-      for i = 1, 3 do
-        if t.pts[i] > bestPts then best, bestPts = i, t.pts[i] end
-      end
-      detected = best and cd.tabSpec[best]
-      if detected == "Feral (Cat)" then
-        local form = safe(GetShapeshiftFormID)
-        if form == 5 or form == 8 then detected = "Feral (Bear)" end
-      end
+      detected = ns.TreePick(class, ns.ForeverTalentPoints().pts, cd.tabSpec)
     end
     local pc, ps = class, detected
     local db = StatCapDB
@@ -6638,26 +6736,21 @@ UI.ERA_SCHOOL_HIT = {
   PRIEST  = { { 3, 2, 3, 5, 2, { [6] = true } } },                            -- Shadow Focus
 }
 
--- Class, spec and spec data. AUTO reads the talent tree with the most points (the
--- fifth return of GetTalentTabInfo on this client, read off the probe 24 Sep 2026);
--- a druid in bear form gets the bear list. MANUAL browses like everywhere else.
+-- Class, spec and spec data. AUTO reads the points in the talent trees (the fifth
+-- return of GetTalentTabInfo on this client, read off the probe 24 Sep 2026) and how
+-- you fight (ns.TreePick). MANUAL browses like everywhere else.
 ns.EraPick = function()
   local E = D and D.era
   local _, class = UnitClass("player")
   local cd = E and E.classes[class or ""]
   local detected
   if cd and type(GetTalentTabInfo) == "function" then
-    local best, bestPts = nil, 0
+    local points, group = { 0, 0, 0 }, ns.TalentGroup()
     for i = 1, 3 do
-      local ok, _, _, _, _, pts = pcall(GetTalentTabInfo, i)
-      pts = ok and tonumber(pts) or 0
-      if pts > bestPts then best, bestPts = i, pts end
+      local ok, _, _, _, _, pts = pcall(GetTalentTabInfo, i, false, false, group)
+      points[i] = ok and tonumber(pts) or 0
     end
-    detected = best and cd.tabSpec[best]
-    if detected == "Feral (Cat)" then
-      local form = safe(GetShapeshiftFormID)
-      if form == 5 or form == 8 then detected = "Feral (Bear)" end
-    end
+    detected = ns.TreePick(class, points, cd.tabSpec)
   end
   local pc, ps = class, detected
   local db = StatCapDB
@@ -6754,7 +6847,7 @@ UI.RefreshEra = function()
     for _, t in ipairs(UI.ERA_SCHOOL_HIT[class or ""] or {}) do
       if school and t[6][school] and (not t[7] or t[7] == specName) then
         for i = 1, tonumber((safe(GetNumTalents, t[1]))) or 0 do
-          local ok, _, _, tier, column, rank, maxRank = pcall(GetTalentInfo, t[1], i)
+          local ok, _, _, tier, column, rank, maxRank = pcall(GetTalentInfo, t[1], i, false, false, ns.TalentGroup())
           if ok and tier == t[2] and column == t[3] then
             if maxRank == t[4] and rank and rank > 0 then talentHit = talentHit + rank * t[5] end
             break
@@ -8780,6 +8873,7 @@ ev:RegisterEvent("PLAYER_LEVEL_UP")
 ev:RegisterEvent("CHARACTER_POINTS_CHANGED")
 ev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 ev:RegisterEvent("COMBAT_RATING_UPDATE")
+if not RETAIL then pcall(ev.RegisterEvent, ev, "ACTIVE_TALENT_GROUP_CHANGED") end   -- dual spec
 if RETAIL then ev:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED") end  -- retail spec swaps
 -- Mists: spec swaps too. pcall, as for Forever: an unknown event is an error.
 if MISTS then pcall(ev.RegisterEvent, ev, "PLAYER_SPECIALIZATION_CHANGED") end
@@ -8791,10 +8885,15 @@ if FOREVER then
   pcall(ev.RegisterEvent, ev, "TRAIT_CONFIG_UPDATED")     -- the talent points decide the tree
   pcall(ev.RegisterEvent, ev, "PLAYER_TALENT_UPDATE")
   pcall(ev.RegisterEvent, ev, "TRAIT_TREE_CURRENCY_INFO_UPDATED")   -- the trees' spent counts
+  pcall(ev.RegisterEvent, ev, "ACTIVE_COMBAT_CONFIG_CHANGED")       -- another saved talent setup
 end
 if ns.ERA then
   pcall(ev.RegisterEvent, ev, "SKILL_LINES_CHANGED")
   pcall(ev.RegisterEvent, ev, "UPDATE_SHAPESHIFT_FORM")   -- a feral druid's list follows bear form
+end
+if not RETAIL and not MISTS and not FOREVER then
+  pcall(ev.RegisterEvent, ev, "UPDATE_SHAPESHIFT_FORM")   -- stance and form tell a tank from a damage dealer
+  pcall(ev.RegisterEvent, ev, "PLAYER_TALENT_UPDATE")
 end
 -- Shift pressed over an item already on screen: the reckoning joins the tooltip that is up.
 pcall(ev.RegisterEvent, ev, "BAG_UPDATE_DELAYED")           -- the panel lists the upgrades in the bags
@@ -8908,6 +9007,7 @@ local function DumpPanel()
     class = class, level = UnitLevel("player"),
     frame = box(UI.frame), frameShown = UI.frame:IsShown() and true or false,
     inCombat = UnitAffectingCombat("player") and true or false,
+    specWhy = ns.specKept and (ns.specKept.spec .. " (" .. ns.specKept.key .. ", " .. ns.specKept.why .. ")") or nil,
     secret = {   -- which sheet inputs the game hides from addons right now (true = secret)
       hitRating = sec(safe(GetCombatRatingBonus, CR_HIT_MELEE)), meleeHit = sec(safe(GetHitModifier)),
       rangedHit = sec(safe(GetRangedHitModifier)), spellHit = sec(safe(GetSpellHitModifier)),
@@ -8965,7 +9065,7 @@ local function DumpPanel()
     local talents = {}
     for tab = 1, 3 do
       for i = 1, tonumber((safe(GetNumTalents, tab))) or 0 do
-        local ok, name, _, tier, col, rank, maxRank = pcall(GetTalentInfo, tab, i)
+        local ok, name, _, tier, col, rank, maxRank = pcall(GetTalentInfo, tab, i, false, false, ns.TalentGroup())
         if ok and rank and rank > 0 then
           talents[#talents + 1] = string.format("%d/%d %s tier %s col %s %s/%s", tab, i, tostring(name),
             tostring(tier), tostring(col), tostring(rank), tostring(maxRank))
@@ -8994,7 +9094,9 @@ local function DumpPanel()
     d.raw = {
       interface = select(4, GetBuildInfo()),
       season = C_Seasons and v(C_Seasons.GetActiveSeason), form = v(GetShapeshiftFormID),
-      tabs = { v(GetTalentTabInfo, 1), v(GetTalentTabInfo, 2), v(GetTalentTabInfo, 3) },
+      talentGroup = ns.TalentGroup(),
+      tabs = { v(GetTalentTabInfo, 1, false, false, ns.TalentGroup()), v(GetTalentTabInfo, 2, false, false, ns.TalentGroup()),
+               v(GetTalentTabInfo, 3, false, false, ns.TalentGroup()) },
       hitModifier = v(GetHitModifier), spellHitModifier = v(GetSpellHitModifier),
       rangedHitModifier = rawget(_G, "GetRangedHitModifier") and v(GetRangedHitModifier) or "absent",
       attackBothHands = v(UnitAttackBothHands, "player"), rangedAttack = v(UnitRangedAttack, "player"),
@@ -9062,7 +9164,7 @@ local function DumpPanel()
     if ns.fvSd then total, gearPart, ownPart = ns.ForeverCharTotal(ns.fvSd) end
     d.raw = { interface = select(4, GetBuildInfo()), project = WOW_PROJECT_ID,
               getItemStats = getStats and "present" or "absent", items = items,
-              talents = { configID = t.configID, treeID = t.treeID, nodes = t.nodes, missing = t.missing,
+              talents = { configID = t.configID, activeConfigID = t.activeConfigID, group = t.group, treeID = t.treeID, nodes = t.nodes, missing = t.missing,
                           pts = t.pts, source = t.source, byGroup = t.byGroup, byName = t.byName,
                           groups = t.groups, noNames = t.noNames, unmatched = t.unmatched, bought = t.talents,
                           pick = (pc or "?") .. " / " .. (ps or "none"), detected = detected },
